@@ -4,7 +4,16 @@
  */
 var BackupModule = (function() {
   var STAGING_SCRIPT_ID = '1UUBQRlwODsmvadCu5aEPBtkh_pwHFZlbNOELl-XGdCJDzU2Af8cIEGKM';
+  var PRODUCTION_SCRIPT_ID = '1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs';
+  var PRODUCTION_BACKUP_FOLDER_ID = '1PWa8XzQMOoEYzsn5yDcMk92rTHSlGvd9';
+  var PRODUCTION_WORKBOOKS = {
+    master: '11PvzwwPpFwHlZ-05WmJ4cMLMX3d4UEzhA8Z0Amx3ZM4',
+    dailyReport: '1nNV4hNa6C9AV929jrWP3uT_0wXXH4Cl-ESJ1LpZ6Jio',
+    clientReport: '1yTJ8wkzCP0zkYfwtBh0xChEfL7GKk5jOGzl2UmPYYHk',
+    processedBills: '1ZhoTFFOARxJiTtnEKyuljFmgTmMWXdxTkVCkuBsH1Ug',
+  };
   var EXPECTED_FOLDER_NAME = 'Backups';
+  var EXPECTED_PRODUCTION_FOLDER_NAME = 'TMS_PRODUCTION_PRE_DEPLOY_BACKUP_2026-12-03';
   var BACKUP_OWNER_EMAIL = 'saikrishnaab12b319@gmail.com';
   var RETENTION_LIMIT = 30;
   var BACKUP_TIMEZONE = 'Asia/Kolkata';
@@ -14,12 +23,12 @@ var BackupModule = (function() {
   var IN_PROGRESS_STALE_MS = 15 * 60 * 1000;
 
   var PRODUCTION_BLOCKLIST = [
-    '1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs', // Production Script ID
-    '11PvzwwPpFwHlZ-05WmJ4cMLMX3d4UEzhA8Z0Amx3ZM4', // Production Master Database
-    '1nNV4hNa6C9AV929jrWP3uT_0wXXH4Cl-ESJ1LpZ6Jio', // Production Daily Report
-    '1yTJ8wkzCP0zkYfwtBh0xChEfL7GKk5jOGzl2UmPYYHk', // Production Company Report
-    '1ZhoTFFOARxJiTtnEKyuljFmgTmMWXdxTkVCkuBsH1Ug', // Production Processed Bills
-    '1PWa8XzQMOoEYzsn5yDcMk92rTHSlGvd9', // Production Pre-Deploy Backup Folder
+    PRODUCTION_SCRIPT_ID,
+    PRODUCTION_WORKBOOKS.master,
+    PRODUCTION_WORKBOOKS.dailyReport,
+    PRODUCTION_WORKBOOKS.clientReport,
+    PRODUCTION_WORKBOOKS.processedBills,
+    PRODUCTION_BACKUP_FOLDER_ID,
   ];
 
   var WORKBOOK_KEYS = ['master', 'dailyReport', 'clientReport', 'processedBills'];
@@ -55,18 +64,23 @@ var BackupModule = (function() {
   }
 
   /**
-   * Central fail-closed environment guard for all backup.* actions and runners.
-   * Verifies runtime ScriptApp.getScriptId() === STAGING_SCRIPT_ID and validates
-   * all required staging Script Properties without hardcoding staging IDs.
+   * Central environment-aware fail-closed guard for all backup.* actions and runners.
+   * Permits ONLY verified staging (STAGING_SCRIPT_ID) or production (PRODUCTION_SCRIPT_ID)
+   * runtime identities with strictly isolated Script Properties and zero cross-environment mixing.
    */
-  function assertStagingBackupAuthorized(opts, deps) {
+  function assertBackupAuthorized(opts, deps) {
     var env = _getEnv(deps);
     var runningScriptId = (deps && deps.scriptId !== undefined)
       ? String(deps.scriptId || '').trim()
       : (env.scriptApp && typeof env.scriptApp.getScriptId === 'function' ? String(env.scriptApp.getScriptId() || '').trim() : '');
 
-    if (!runningScriptId || runningScriptId !== STAGING_SCRIPT_ID || PRODUCTION_BLOCKLIST.indexOf(runningScriptId) !== -1) {
-      var authErr = new Error('BACKUP_DISABLED_FOR_THIS_PROJECT: Backup functionality is permitted only in the verified staging project.');
+    var environment = null;
+    if (runningScriptId === STAGING_SCRIPT_ID) {
+      environment = 'staging';
+    } else if (runningScriptId === PRODUCTION_SCRIPT_ID) {
+      environment = 'production';
+    } else {
+      var authErr = new Error('BACKUP_DISABLED_FOR_THIS_PROJECT: Backup functionality is permitted only in verified staging or production projects.');
       authErr.code = 'BACKUP_DISABLED_FOR_THIS_PROJECT';
       throw authErr;
     }
@@ -78,36 +92,113 @@ var BackupModule = (function() {
       throw propErr;
     }
 
-    var configuredFolderId = _assertNotProductionId(props.getProperty('BACKUP_FOLDER_ID'), 'BACKUP_FOLDER_ID');
-    var requestedFolderId = opts && opts.folderId ? _assertNotProductionId(opts.folderId, 'requested folderId') : configuredFolderId;
-
-    var resolvedWorkbooks = {
-      master: _assertNotProductionId(props.getProperty('SPREADSHEET_ID'), 'SPREADSHEET_ID'),
-      dailyReport: _assertNotProductionId(props.getProperty('DAILY_REPORT_SPREADSHEET_ID'), 'DAILY_REPORT_SPREADSHEET_ID'),
-      clientReport: _assertNotProductionId(props.getProperty('COMPANY_REPORT_SPREADSHEET_ID'), 'COMPANY_REPORT_SPREADSHEET_ID'),
-      processedBills: _assertNotProductionId(props.getProperty('PROCESSED_BILLS_SPREADSHEET_ID'), 'PROCESSED_BILLS_SPREADSHEET_ID'),
+    var rawFolderId = String(props.getProperty('BACKUP_FOLDER_ID') || '').trim();
+    var rawWorkbooks = {
+      master: String(props.getProperty('SPREADSHEET_ID') || '').trim(),
+      dailyReport: String(props.getProperty('DAILY_REPORT_SPREADSHEET_ID') || '').trim(),
+      clientReport: String(props.getProperty('COMPANY_REPORT_SPREADSHEET_ID') || '').trim(),
+      processedBills: String(props.getProperty('PROCESSED_BILLS_SPREADSHEET_ID') || '').trim(),
     };
+
+    if (!rawFolderId) {
+      var mFldErr = new Error('BACKUP_CONFIG_INVALID: Missing BACKUP_FOLDER_ID Script Property.');
+      mFldErr.code = 'BACKUP_CONFIG_INVALID';
+      throw mFldErr;
+    }
+    for (var kIdx = 0; kIdx < WORKBOOK_KEYS.length; kIdx++) {
+      if (!rawWorkbooks[WORKBOOK_KEYS[kIdx]]) {
+        var mWbErr = new Error('BACKUP_CONFIG_INVALID: Missing required workbook Script Property for ' + WORKBOOK_KEYS[kIdx] + '.');
+        mWbErr.code = 'BACKUP_CONFIG_INVALID';
+        throw mWbErr;
+      }
+    }
+
+    var requestedFolderId = opts && opts.folderId ? String(opts.folderId).trim() : rawFolderId;
+    var notificationEmail;
+    var retentionLimit;
+    var scheduleHour;
+
+    if (environment === 'staging') {
+      _assertNotProductionId(rawFolderId, 'BACKUP_FOLDER_ID');
+      _assertNotProductionId(requestedFolderId, 'requested folderId');
+      for (var sIdx = 0; sIdx < WORKBOOK_KEYS.length; sIdx++) {
+        _assertNotProductionId(rawWorkbooks[WORKBOOK_KEYS[sIdx]], WORKBOOK_KEYS[sIdx]);
+      }
+      var rawEmailS = String(props.getProperty('BACKUP_NOTIFICATION_EMAIL') || BACKUP_OWNER_EMAIL).trim();
+      var rawRetS = props.getProperty('BACKUP_RETENTION_LIMIT');
+      var rawHourS = props.getProperty('BACKUP_SCHEDULE_HOUR');
+      notificationEmail = rawEmailS;
+      retentionLimit = rawRetS ? parseInt(rawRetS, 10) : RETENTION_LIMIT;
+      scheduleHour = rawHourS !== null && rawHourS !== undefined && String(rawHourS).trim() !== '' ? parseInt(rawHourS, 10) : BACKUP_SCHEDULE_HOUR;
+    } else {
+      // Production: strict exact match against verified production folder & 4 workbook IDs
+      if (rawFolderId !== PRODUCTION_BACKUP_FOLDER_ID || requestedFolderId !== PRODUCTION_BACKUP_FOLDER_ID) {
+        var pFldErr = new Error('BACKUP_ENVIRONMENT_MISMATCH: Production backup folder ID mismatch.');
+        pFldErr.code = 'BACKUP_ENVIRONMENT_MISMATCH';
+        throw pFldErr;
+      }
+      for (var pIdx = 0; pIdx < WORKBOOK_KEYS.length; pIdx++) {
+        var pKey = WORKBOOK_KEYS[pIdx];
+        if (rawWorkbooks[pKey] !== PRODUCTION_WORKBOOKS[pKey]) {
+          var pWbErr = new Error('BACKUP_ENVIRONMENT_MISMATCH: Production workbook ID mismatch for ' + pKey + '.');
+          pWbErr.code = 'BACKUP_ENVIRONMENT_MISMATCH';
+          throw pWbErr;
+        }
+      }
+      var rawEmailP = String(props.getProperty('BACKUP_NOTIFICATION_EMAIL') || '').trim();
+      if (!rawEmailP || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmailP)) {
+        var emErr = new Error('BACKUP_CONFIG_INVALID: Production requires a valid BACKUP_NOTIFICATION_EMAIL Script Property.');
+        emErr.code = 'BACKUP_CONFIG_INVALID';
+        throw emErr;
+      }
+      var rawRetP = String(props.getProperty('BACKUP_RETENTION_LIMIT') || '').trim();
+      var parsedRetP = parseInt(rawRetP, 10);
+      if (!rawRetP || isNaN(parsedRetP) || String(parsedRetP) !== rawRetP || parsedRetP < 1) {
+        var retErr = new Error('BACKUP_CONFIG_INVALID: Production requires a positive integer BACKUP_RETENTION_LIMIT Script Property.');
+        retErr.code = 'BACKUP_CONFIG_INVALID';
+        throw retErr;
+      }
+      var rawHourP = String(props.getProperty('BACKUP_SCHEDULE_HOUR') || '').trim();
+      var parsedHourP = parseInt(rawHourP, 10);
+      if (rawHourP === '' || isNaN(parsedHourP) || String(parsedHourP) !== rawHourP || parsedHourP < 0 || parsedHourP > 23) {
+        var hrErr = new Error('BACKUP_CONFIG_INVALID: Production requires BACKUP_SCHEDULE_HOUR (0-23) Script Property.');
+        hrErr.code = 'BACKUP_CONFIG_INVALID';
+        throw hrErr;
+      }
+      notificationEmail = rawEmailP;
+      retentionLimit = parsedRetP;
+      scheduleHour = parsedHourP;
+    }
+
     var seen = {};
     for (var i = 0; i < WORKBOOK_KEYS.length; i++) {
       var k = WORKBOOK_KEYS[i];
-      if (seen[resolvedWorkbooks[k]]) {
+      if (seen[rawWorkbooks[k]]) {
         var dupErr = new Error('BACKUP_CONFIG_INVALID: Duplicate workbook ID configured across backup properties.');
         dupErr.code = 'BACKUP_CONFIG_INVALID';
         throw dupErr;
       }
-      seen[resolvedWorkbooks[k]] = true;
+      seen[rawWorkbooks[k]] = true;
     }
 
     return {
+      environment: environment,
       scriptId: runningScriptId,
       folderId: requestedFolderId,
-      configuredFolderId: configuredFolderId,
-      workbooks: resolvedWorkbooks,
+      configuredFolderId: rawFolderId,
+      workbooks: rawWorkbooks,
+      notificationEmail: notificationEmail,
+      retentionLimit: retentionLimit,
+      scheduleHour: scheduleHour,
     };
   }
 
+  function assertStagingBackupAuthorized(opts, deps) {
+    return assertBackupAuthorized(opts, deps);
+  }
+
   function getConfiguredStagingWorkbooks(deps) {
-    return assertStagingBackupAuthorized(null, deps).workbooks;
+    return assertBackupAuthorized(null, deps).workbooks;
   }
 
   function _emailList(users) {
@@ -133,8 +224,9 @@ var BackupModule = (function() {
       throw new Error('Backup folder not found: ' + folderId);
     }
     var name = folder.getName();
-    if (name !== EXPECTED_FOLDER_NAME) {
-      throw new Error('Backup folder name mismatch. Expected "' + EXPECTED_FOLDER_NAME + '", got "' + name + '"');
+    var expectedName = guard.environment === 'production' ? EXPECTED_PRODUCTION_FOLDER_NAME : EXPECTED_FOLDER_NAME;
+    if (name !== expectedName) {
+      throw new Error('Backup folder name mismatch. Expected "' + expectedName + '", got "' + name + '"');
     }
 
     var ownerEmail = '';
@@ -294,21 +386,22 @@ var BackupModule = (function() {
   }
 
   function sendFailureNotification(subject, details, deps) {
-    assertStagingBackupAuthorized(null, deps);
+    var guard = assertBackupAuthorized(null, deps);
     var env = _getEnv(deps);
+    var recipient = guard.notificationEmail || BACKUP_OWNER_EMAIL;
     var body = typeof details === 'string' ? details : JSON.stringify(details, null, 2);
     if (!env.mailApp || !env.mailApp.sendEmail) {
-      return { sent: false, recipient: BACKUP_OWNER_EMAIL, error: 'MailApp unavailable' };
+      return { sent: false, recipient: recipient, error: 'MailApp unavailable' };
     }
     try {
       env.mailApp.sendEmail({
-        to: BACKUP_OWNER_EMAIL,
+        to: recipient,
         subject: subject,
         body: body,
       });
-      return { sent: true, recipient: BACKUP_OWNER_EMAIL };
+      return { sent: true, recipient: recipient };
     } catch (err) {
-      return { sent: false, recipient: BACKUP_OWNER_EMAIL, error: err && err.message ? err.message : String(err) };
+      return { sent: false, recipient: recipient, error: err && err.message ? err.message : String(err) };
     }
   }
 
@@ -442,9 +535,9 @@ var BackupModule = (function() {
    */
   function pruneVerifiedBackups(opts, deps) {
     opts = opts || {};
-    assertStagingBackupAuthorized(opts, deps);
+    var guard = assertBackupAuthorized(opts, deps);
     var env = _getEnv(deps);
-    var retentionLimit = typeof opts.retentionLimit === 'number' ? opts.retentionLimit : RETENTION_LIMIT;
+    var retentionLimit = typeof opts.retentionLimit === 'number' ? opts.retentionLimit : guard.retentionLimit;
     if (retentionLimit < 1) retentionLimit = 1;
 
     var manifests = listBackupManifests(opts, deps);
@@ -588,7 +681,7 @@ var BackupModule = (function() {
     var manifest = {
       schema: MANIFEST_SCHEMA,
       runId: runId,
-      environment: 'staging',
+      environment: guard.environment,
       status: 'IN_PROGRESS',
       triggerType: triggerType,
       initiatedBy: initiatedBy,
@@ -614,7 +707,7 @@ var BackupModule = (function() {
         var sourceId = stagingIds[key];
         var copyStartedAt = env.nowFn().toISOString();
         var sourceFile = env.driveApp.getFileById(sourceId);
-        var backupFileName = 'TMS_STAGING_BACKUP_' + runId + '_' + key;
+        var backupFileName = (guard.environment === 'production' ? 'TMS_PRODUCTION_BACKUP_' : 'TMS_STAGING_BACKUP_') + runId + '_' + key;
         var backupFile = sourceFile.makeCopy(backupFileName, folder);
         var backupFileId = backupFile.getId();
         var copyCompletedAt = env.nowFn().toISOString();
@@ -651,7 +744,7 @@ var BackupModule = (function() {
       // Persist manifest summary row in Master backup_runs sheet
       _recordBackupRunRow({
         id: runId,
-        environment: 'staging',
+        environment: guard.environment,
         status: 'VERIFIED',
         triggerType: triggerType,
         initiatedBy: initiatedBy,
@@ -721,7 +814,7 @@ var BackupModule = (function() {
 
       _recordBackupRunRow({
         id: runId,
-        environment: 'staging',
+        environment: guard.environment,
         status: 'FAILED',
         triggerType: triggerType,
         initiatedBy: initiatedBy,
@@ -747,7 +840,7 @@ var BackupModule = (function() {
         '[TMS Staging Backup FAILED] ' + runId,
         {
           runId: runId,
-          environment: 'staging',
+          environment: guard.environment,
           errorMessage: errMsg,
           partialFiles: createdFiles,
           failedAt: manifest.snapshotCompletedAt,
@@ -772,8 +865,9 @@ var BackupModule = (function() {
    * Cleans up any duplicate triggers for scheduledBackupRunner.
    */
   function installBackupTrigger(deps) {
-    assertStagingBackupAuthorized(null, deps);
+    var guard = assertBackupAuthorized(null, deps);
     var env = _getEnv(deps);
+    var scheduleHour = typeof guard.scheduleHour === 'number' ? guard.scheduleHour : BACKUP_SCHEDULE_HOUR;
     var existing = env.scriptApp.getProjectTriggers();
     var matching = [];
     for (var i = 0; i < existing.length; i++) {
@@ -794,7 +888,7 @@ var BackupModule = (function() {
       env.scriptApp.newTrigger('scheduledBackupRunner')
         .timeBased()
         .everyDays(1)
-        .atHour(BACKUP_SCHEDULE_HOUR)
+        .atHour(scheduleHour)
         .inTimezone(BACKUP_TIMEZONE)
         .create();
       created = true;
@@ -802,9 +896,10 @@ var BackupModule = (function() {
 
     return {
       installed: true,
+      environment: guard.environment,
       handlerFunction: 'scheduledBackupRunner',
       timezone: BACKUP_TIMEZONE,
-      atHour: BACKUP_SCHEDULE_HOUR,
+      atHour: scheduleHour,
       created: created,
       alreadyExisted: matching.length === 1 && !created,
       removedDuplicates: removedDuplicates,
@@ -874,7 +969,12 @@ var BackupModule = (function() {
    */
   function restoreFourWorkbooksToIsolatedTargets(payload, deps) {
     payload = payload || {};
-    var guard = assertStagingBackupAuthorized(payload, deps);
+    var guard = assertBackupAuthorized(payload, deps);
+    if (guard.environment === 'production') {
+      var prodRestErr = new Error('BACKUP_RESTORE_DISABLED_IN_PRODUCTION: Production restore is not permitted through ordinary backup API.');
+      prodRestErr.code = 'BACKUP_RESTORE_DISABLED_IN_PRODUCTION';
+      throw prodRestErr;
+    }
     var env = _getEnv(deps);
     var runId = payload.runId;
     var targetIds = payload.targetWorkbookIds;
@@ -985,6 +1085,7 @@ var BackupModule = (function() {
   }
 
   return {
+    assertBackupAuthorized: assertBackupAuthorized,
     assertStagingBackupAuthorized: assertStagingBackupAuthorized,
     BACKUP_OWNER_EMAIL: BACKUP_OWNER_EMAIL,
     RETENTION_LIMIT: RETENTION_LIMIT,

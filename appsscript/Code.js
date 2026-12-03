@@ -520,14 +520,15 @@ const ACTION_HANDLERS = {
   },
   'backup.testFailureNotification': function(payload, sessionToken) {
     var session = SessionModule.requireRole(sessionToken, 'admin');
-    BackupModule.assertStagingBackupAuthorized();
+    var guard = BackupModule.assertBackupAuthorized();
     var executionId = 'NOTIFY-TEST-' + Utilities.getUuid().slice(0, 8);
     var testedAt = new Date().toISOString();
-    var subject = '[TMS Staging Backup FAILED] CONTROLLED FAILURE-NOTIFICATION TEST (' + executionId + ')';
+    var envLabel = guard.environment === 'production' ? 'Production' : 'Staging';
+    var subject = '[TMS ' + envLabel + ' Backup FAILED] CONTROLLED FAILURE-NOTIFICATION TEST (' + executionId + ')';
     var res = BackupModule.sendFailureNotification(subject, {
       testType: 'CONTROLLED_FAILURE_NOTIFICATION_TEST',
       executionId: executionId,
-      environment: 'staging',
+      environment: guard.environment,
       initiatedBy: session.username || session.userId || 'admin',
       reason: 'Simulated backup failure notification test (no backup run, no Drive/Sheet/Trigger changes)',
       testedAt: testedAt,
