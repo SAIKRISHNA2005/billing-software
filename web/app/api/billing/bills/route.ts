@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest) {
@@ -40,14 +40,15 @@ export async function POST(req: NextRequest) {
     }
 
     const payload = await req.json();
-    const result = (await callAppsScript('bill.create', payload, sessionToken)) as any;
+    const idempotencyKey = payload.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
+    const result = (await callAppsScript('bill.create', { ...payload, idempotencyKey }, sessionToken)) as any;
     if (result.success && result.data && (result.data.status === 'PROCESSED' || payload.status === 'PROCESSED')) {
       const { syncProcessedBillToReports } = await import('@/lib/server/reportSyncService');
       syncProcessedBillToReports({ ...payload, ...result.data }, sessionToken).catch((err) =>
         console.error('[LiveSync] Bill create sync failed:', err)
       );
     }
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to create bill' },

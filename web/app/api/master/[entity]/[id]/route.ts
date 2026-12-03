@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 interface RouteContext {
@@ -61,7 +61,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
     const action = `${entity}.update`;
     const result = await callAppsScript(action, { id, patch: body }, sessionToken);
 
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to update master record';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

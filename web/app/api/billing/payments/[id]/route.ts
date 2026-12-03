@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionToken } from '@/lib/server/session';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 
 export async function PUT(
   req: NextRequest,
@@ -19,7 +19,7 @@ export async function PUT(
       sessionToken
     );
 
-    return NextResponse.json(response);
+    return NextResponse.json(response, { status: getHttpStatusForApiResponse(response) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal Server Error';
     return NextResponse.json({ success: false, message }, { status: 500 });
@@ -38,7 +38,7 @@ export async function DELETE(
 
     const response = await callAppsScript('billPayment.delete', { id: params.id }, sessionToken);
 
-    return NextResponse.json(response);
+    return NextResponse.json(response, { status: getHttpStatusForApiResponse(response) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal Server Error';
     return NextResponse.json({ success: false, message }, { status: 500 });

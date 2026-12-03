@@ -229,15 +229,23 @@ const VendorModule = {
       throw new Error('Vendor is required.');
     }
 
-    const vendor = SheetRepo.getRowById('vendors', payload.vendorId);
-    if (!vendor) {
-      throw new Error('Vendor not found: ' + payload.vendorId);
+    let vendor = SheetRepo.getRowById('vendors', payload.vendorId);
+    let isVendorActive = false;
+    if (vendor) {
+      isVendorActive = SheetRepo.isRowActive(vendor);
+    } else {
+      const trashedVendor = SheetRepo.getRowById('vendor-trashbin', payload.vendorId);
+      if (!trashedVendor) {
+        const err = new Error('Referenced vendor ID "' + payload.vendorId + '" does not exist.');
+        err.code = 'INVALID_REFERENCE';
+        throw err;
+      }
+      vendor = trashedVendor;
+      isVendorActive = false;
     }
 
-    const amount = parseFloat(payload.amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('Payment amount must be greater than 0.');
-    }
+    const amountPaise = FinanceUtils.parseToPaise(payload.amount, { allowZero: false, allowNegative: false });
+    const amount = FinanceUtils.paiseToRupeesNumber(amountPaise);
 
     if (!payload.mode || !this.PAYMENT_MODES.includes(payload.mode)) {
       throw new Error('Invalid payment mode. Allowed modes: ' + this.PAYMENT_MODES.join(', '));
@@ -247,7 +255,7 @@ const VendorModule = {
       ? this._formatDate(this._parseDate(payload.paymentDate))
       : this._formatDate(new Date());
 
-    // Check Overpayment Warning (Rule: Warn, do not block)
+    // Check Overpayment Warning (active vendors: warn only; inactive vendors: settle existing balance only, reject excess or zero-balance)
     let warning = false;
     let warningMessage = null;
 
@@ -256,52 +264,82 @@ const VendorModule = {
 
     if (payload.enquiryId) {
       const enquiry = SheetRepo.getRowById('enquiries', payload.enquiryId);
+      if (!isVendorActive && (!enquiry || String(enquiry.vendorId) !== String(payload.vendorId))) {
+        const err = new Error('Referenced vendor ID "' + payload.vendorId + '" is inactive/deactivated and does not own an existing payable for enquiry "' + payload.enquiryId + '".');
+        err.code = 'INACTIVE_REFERENCE';
+        throw err;
+      }
       if (enquiry) {
         const enqPayments = vendorPayments.filter((p) => p.enquiryId === payload.enquiryId);
         const payable = VendorFinance.computeVendorPayable(enquiry, enqPayments);
-        if (amount > payable.balance) {
+        const balancePaise = FinanceUtils.parseOptionalStoredToPaise(payable.balance, { allowNegative: true });
+        if (!isVendorActive) {
+          if (balancePaise <= 0) {
+            const err = new Error('Referenced vendor ID "' + payload.vendorId + '" is inactive/deactivated and has no outstanding payable balance for enquiry "' + payload.enquiryId + '".');
+            err.code = 'INACTIVE_REFERENCE';
+            throw err;
+          }
+          if (amountPaise > balancePaise) {
+            throw new Error(
+              'Payment amount (₹' + amount.toFixed(2) + ') exceeds the authoritative outstanding balance (₹' +
+              FinanceUtils.paiseToRupeesNumber(balancePaise).toFixed(2) + ') for inactive vendor "' + payload.vendorId + '".'
+            );
+          }
+        } else if (amountPaise > balancePaise) {
           warning = true;
           warningMessage =
             'Payment amount (₹' +
             amount.toFixed(2) +
             ') exceeds the pending balance (₹' +
-            payable.balance.toFixed(2) +
+            FinanceUtils.paiseToRupeesNumber(balancePaise).toFixed(2) +
             ') for enquiry ' +
             (enquiry.enquiryNumber || enquiry.id) +
             '.';
         }
       }
     } else {
-      // General payment to vendor: compare against net vendor pending balance
+      // General payment to vendor: compare against net vendor pending balance in integer paise
       const allEnquiries = SheetRepo.getAllRows('enquiries', true);
       const vendorEnquiries = allEnquiries.filter((e) => e.vendorId === payload.vendorId);
 
-      let totalPayable = 0;
+      let totalPayablePaise = 0;
       vendorEnquiries.forEach((enq) => {
         const vp = VendorFinance.computeVendorPayable(enq, []);
-        totalPayable += vp.totalPayable;
+        totalPayablePaise += FinanceUtils.parseOptionalStoredToPaise(vp.totalPayable, { allowNegative: true });
       });
 
-      let totalPaid = 0;
+      let totalPaidPaise = 0;
       vendorPayments.forEach((p) => {
-        totalPaid += parseFloat(p.amount) || 0;
+        totalPaidPaise += FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false });
       });
 
-      const netPending = totalPayable - totalPaid;
-      if (amount > netPending) {
+      const netPendingPaise = totalPayablePaise - totalPaidPaise;
+      if (!isVendorActive) {
+        if (vendorEnquiries.length === 0 || netPendingPaise <= 0) {
+          const err = new Error('Referenced vendor ID "' + payload.vendorId + '" is inactive/deactivated and has no existing outstanding payable balance.');
+          err.code = 'INACTIVE_REFERENCE';
+          throw err;
+        }
+        if (amountPaise > netPendingPaise) {
+          throw new Error(
+            'Payment amount (₹' + amount.toFixed(2) + ') exceeds the authoritative outstanding balance (₹' +
+            FinanceUtils.paiseToRupeesNumber(netPendingPaise).toFixed(2) + ') for inactive vendor "' + payload.vendorId + '".'
+          );
+        }
+      } else if (amountPaise > netPendingPaise) {
         warning = true;
         warningMessage =
           'Payment amount (₹' +
           amount.toFixed(2) +
           ') exceeds the total outstanding balance (₹' +
-          netPending.toFixed(2) +
+          FinanceUtils.paiseToRupeesNumber(netPendingPaise).toFixed(2) +
           ') for ' +
           vendor.name +
           '.';
       }
     }
 
-    const newId = this._getNextId('VPAY', 'vendor_payment', 901);
+    const newId = payload._preparedId ? String(payload._preparedId) : this._getNextId('VPAY', 'vendor_payment', 901);
     const now = new Date().toISOString();
 
     const record = {
@@ -342,8 +380,7 @@ const VendorModule = {
     const updates = {};
 
     if (patch.vendorId !== undefined) {
-      const v = SheetRepo.getRowById('vendors', patch.vendorId);
-      if (!v) throw new Error('Vendor not found: ' + patch.vendorId);
+      SheetRepo.assertActiveReference('vendors', patch.vendorId, 'vendor');
       updates.vendorId = patch.vendorId;
     }
 
@@ -380,7 +417,10 @@ const VendorModule = {
 
     updates.updatedAt = new Date().toISOString();
 
-    const updated = SheetRepo.updateRow('vendor_payments', id, updates, session.userId);
+    const updated = SheetRepo.updateRow('vendor_payments', id, updates, session.userId, {
+      requireOcc: true,
+      expectedUpdatedAt: patch.expectedUpdatedAt,
+    });
 
     writeAuditLog('vendor_payments', id, 'UPDATE', existing, updated, session.userId);
 
@@ -415,7 +455,10 @@ const VendorModule = {
     requireSession(sessionToken);
     if (!vendorId) throw new Error('Vendor ID is required.');
 
-    const vendor = SheetRepo.getRowById('vendors', vendorId);
+    let vendor = SheetRepo.getRowById('vendors', vendorId);
+    if (!vendor) {
+      vendor = SheetRepo.getRowById('vendor-trashbin', vendorId);
+    }
     if (!vendor) throw new Error('Vendor not found: ' + vendorId);
 
     const allEnquiries = SheetRepo.getAllRows('enquiries', true);

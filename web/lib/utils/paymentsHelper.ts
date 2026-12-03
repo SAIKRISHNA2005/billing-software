@@ -1,3 +1,5 @@
+import { parseToPaise, subPaise, paiseToDecimalString } from './finance';
+
 export interface BillPaymentItem {
   id: string;
   billId: string;
@@ -6,24 +8,37 @@ export interface BillPaymentItem {
   paymentMode: string;
 }
 
-export function validatePaymentAmount(newAmount: number, currentPaid: number, billTotal: number): { valid: boolean; error?: string } {
-  if (isNaN(newAmount) || newAmount <= 0) {
-    return { valid: false, error: 'Payment amount must be greater than zero' };
+export function validatePaymentAmount(
+  newAmount: number | string,
+  currentPaid: number | string,
+  billTotal: number | string
+): { valid: boolean; error?: string } {
+  let newPaise: number;
+  let paidPaise: number;
+  let totalPaise: number;
+  try {
+    newPaise = parseToPaise(newAmount, { allowNegative: false, allowZero: false });
+    paidPaise = parseToPaise(currentPaid ?? 0, { allowNegative: false, allowZero: true });
+    totalPaise = parseToPaise(billTotal ?? 0, { allowNegative: false, allowZero: true });
+  } catch (err: any) {
+    return { valid: false, error: err?.message || 'Payment amount must be greater than zero' };
   }
 
-  const remaining = billTotal - currentPaid;
-  if (newAmount > remaining + 0.01) {
+  const remainingPaise = subPaise(totalPaise, paidPaise);
+  if (newPaise > remainingPaise) {
     return {
       valid: false,
-      error: `Payment amount (₹${newAmount.toFixed(2)}) exceeds remaining balance (₹${remaining.toFixed(2)})`,
+      error: `Payment amount (₹${paiseToDecimalString(newPaise)}) exceeds remaining balance (₹${paiseToDecimalString(Math.max(0, remainingPaise))})`,
     };
   }
 
   return { valid: true };
 }
 
-export function calculatePaymentStatus(totalPaid: number, billTotal: number): 'UNPAID' | 'PARTIAL' | 'PAID' {
-  if (totalPaid >= billTotal && billTotal > 0) return 'PAID';
-  if (totalPaid > 0) return 'PARTIAL';
+export function calculatePaymentStatus(totalPaid: number | string, billTotal: number | string): 'UNPAID' | 'PARTIAL' | 'PAID' {
+  const paidPaise = parseToPaise(totalPaid ?? 0, { allowNegative: false, allowZero: true });
+  const totalPaise = parseToPaise(billTotal ?? 0, { allowNegative: false, allowZero: true });
+  if (paidPaise >= totalPaise && totalPaise > 0) return 'PAID';
+  if (paidPaise > 0) return 'PARTIAL';
   return 'UNPAID';
 }

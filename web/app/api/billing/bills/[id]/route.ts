@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
@@ -10,7 +10,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     }
 
     const result = await callAppsScript('bill.get', { id: params.id }, sessionToken);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to fetch bill' },
@@ -28,7 +28,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 
     const body = await req.json();
     const action = body.status === 'PROCESSED' || body.isProcessed ? 'bill.updateProcessed' : 'bill.create';
-    const payload = { ...body, id: params.id };
+    const idempotencyKey = body.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
+    const payload = { ...body, idempotencyKey, id: params.id };
 
     const result = (await callAppsScript(action, payload, sessionToken)) as any;
     if (result.success && result.data && (result.data.status === 'PROCESSED' || body.status === 'PROCESSED')) {
@@ -37,7 +38,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         console.error('[LiveSync] Bill update sync failed:', err)
       );
     }
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to update bill' },
@@ -60,7 +61,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
         console.error('[LiveSync] Bill delete sync failed:', err)
       );
     }
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to delete draft bill' },

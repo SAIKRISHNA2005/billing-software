@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 interface RouteContext {
@@ -64,7 +64,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to update enquiry';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -89,7 +89,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
         console.error('[LiveSync] Enquiry delete sync failed:', err)
       );
     }
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to delete enquiry';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

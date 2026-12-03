@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 interface RouteContext {
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 
       const action = `${entity}.lookup`;
       const result = await callAppsScript(action, query, sessionToken);
-      return NextResponse.json(result, { status: result.success ? 200 : 400 });
+      return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
     }
 
     // Standard list query
@@ -56,7 +56,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 
     const action = `${entity}.list`;
     const result = await callAppsScript(action, listParams, sessionToken);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to retrieve master data';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
         );
       }
     }
-    return NextResponse.json(result, { status: result.success ? 201 : 400 });
+    return NextResponse.json(result, { status: result.success ? 201 : getHttpStatusForApiResponse(result) });
 
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to create master data record';

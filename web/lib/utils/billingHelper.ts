@@ -2,19 +2,30 @@
  * Billing helper functions & calculation utilities
  */
 
+import { parseToPaise, addPaise, paiseToRupeesNumber } from './finance';
+
 export interface BillLineItem {
   id?: string;
   description: string;
-  amount: number;
+  amount: number | string;
   enquiryId?: string;
 }
 
 /**
- * Calculates total bill amount from line items
+ * Calculates total bill amount from line items using exact integer-paise arithmetic
  */
 export function calculateBillTotal(items: BillLineItem[]): number {
   if (!items || !Array.isArray(items)) return 0;
-  return items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  let totalPaise = 0;
+  for (const item of items) {
+    try {
+      if (item.amount === null || item.amount === undefined || String(item.amount).trim() === '') continue;
+      totalPaise = addPaise(totalPaise, parseToPaise(item.amount, { allowNegative: true, allowZero: true }));
+    } catch {
+      // Skip invalid intermediate UI input during live typing
+    }
+  }
+  return paiseToRupeesNumber(totalPaise);
 }
 
 /**

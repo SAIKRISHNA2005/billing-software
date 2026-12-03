@@ -49,7 +49,7 @@ const PDFModule = (function () {
     }
 
     // 1. Fetch Bill Header
-    const bill = SheetRepo.getRowById('processed_bills', billId);
+    const bill = SheetRepo.getRowById('bills', billId);
     if (!bill) {
       throw new Error('Processed bill not found for ID: ' + billId);
     }

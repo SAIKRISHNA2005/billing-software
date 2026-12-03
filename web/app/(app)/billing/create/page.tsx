@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
+import { parseToPaise, addPaise, paiseToRupeesNumber } from '@/lib/utils/finance';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 
 const { Title, Text, Paragraph } = Typography;
@@ -228,7 +229,16 @@ export default function CreateBillPage() {
     );
   };
 
-  const totalAmount = items.reduce((sum, it) => sum + (parseFloat(it.amount as any) || 0), 0);
+  const totalAmount = paiseToRupeesNumber(
+    items.reduce((sumPaise, it) => {
+      try {
+        if (it.amount === null || it.amount === undefined || String(it.amount).trim() === '') return sumPaise;
+        return addPaise(sumPaise, parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+      } catch {
+        return sumPaise;
+      }
+    }, 0)
+  );
 
   const handleSaveDraft = async () => {
     setSubmitting(true);

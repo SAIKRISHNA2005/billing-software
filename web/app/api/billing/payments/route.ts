@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionToken } from '@/lib/server/session';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 
 export async function GET(req: NextRequest) {
   try {
@@ -31,9 +31,10 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const response = await callAppsScript('billPayment.create', body, sessionToken);
+    const idempotencyKey = body.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
+    const response = await callAppsScript('billPayment.create', { ...body, idempotencyKey }, sessionToken);
 
-    return NextResponse.json(response);
+    return NextResponse.json(response, { status: getHttpStatusForApiResponse(response) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal Server Error';
     return NextResponse.json({ success: false, message }, { status: 500 });

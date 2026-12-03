@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest) {
@@ -16,6 +16,8 @@ export async function GET(req: NextRequest) {
     const params = {
       page: searchParams.get('page') || '1',
       limit: searchParams.get('limit') || '20',
+      cursor: searchParams.get('cursor') || undefined,
+      exportAll: searchParams.get('exportAll') === 'true' ? true : undefined,
       search: searchParams.get('search') || '',
       companyId: searchParams.get('companyId') || undefined,
       clientId: searchParams.get('clientId') || undefined,
@@ -37,15 +39,21 @@ export async function GET(req: NextRequest) {
     if (isBootstrap && !result.success && typeof result.message === 'string' && result.message.includes('Action not supported')) {
       // Graceful fallback if Google Apps Script has not yet been redeployed with enquiries.bootstrap
       result = (await callAppsScript('enquiry.list', params, sessionToken)) as any;
-      return NextResponse.json(result, { status: result.success ? 200 : 400 });
+      return NextResponse.json(result, { status: result.success ? 200 : getHttpStatusForApiResponse(result) });
     }
 
     if (isBootstrap && result.success && result.data?.enquiries) {
+      const enq = result.data.enquiries;
       return NextResponse.json({
         success: true,
         data: {
-          items: result.data.enquiries.items || [],
-          total: result.data.enquiries.total || 0,
+          items: enq.items || [],
+          total: enq.total || 0,
+          nextCursor: enq.nextCursor || null,
+          hasMore: Boolean(enq.hasMore),
+          sortField: enq.sortField || params.sortField,
+          sortOrder: enq.sortOrder || params.sortOrder,
+          _perf: enq._perf || null,
           companies: result.data.companies || [],
           clients: result.data.clients || [],
           vendors: result.data.vendors || [],
@@ -53,7 +61,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: result.success ? 200 : getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to retrieve enquiries';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -84,7 +92,8 @@ export async function POST(req: NextRequest) {
       const { embedContainersInComments } = await import('@/lib/utils/enquiryContainers');
       body.comments = embedContainersInComments(body.comments, body.containers);
     }
-    const result = (await callAppsScript('enquiry.create', body, sessionToken)) as any;
+    const idempotencyKey = body.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
+    const result = (await callAppsScript('enquiry.create', { ...body, idempotencyKey }, sessionToken)) as any;
     if (result.success && result.data) {
       const enquiryData = result.data.enquiry || result.data;
       const enquiryId = enquiryData.id || result.data.id;
@@ -128,7 +137,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json(result, { status: result.success ? 201 : 400 });
+    return NextResponse.json(result, { status: result.success ? 201 : getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to create enquiry';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

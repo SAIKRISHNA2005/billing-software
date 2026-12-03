@@ -144,6 +144,7 @@ const MasterDataModule = {
     const session = requireSession(sessionToken);
     this._assertEntity(entity);
     if (!data) throw new Error('Payload data is required.');
+    SheetRepo.assertNoProtectedFields(data);
 
     const allRows = SheetRepo.getAllRows(entity, false);
 
@@ -185,17 +186,11 @@ const MasterDataModule = {
 
     // Additional validations
     if (entity === 'clients' && data.companyId) {
-      const company = SheetRepo.getRowById('companies', data.companyId);
-      if (!company) {
-        throw new Error('Referenced company ID "' + data.companyId + '" does not exist.');
-      }
+      SheetRepo.assertActiveReference('companies', data.companyId, 'company');
     }
 
     if (entity === 'vehicles' && data.vendorId) {
-      const vendor = SheetRepo.getRowById('vendors', data.vendorId);
-      if (!vendor) {
-        throw new Error('Referenced vendor ID "' + data.vendorId + '" does not exist.');
-      }
+      SheetRepo.assertActiveReference('vendors', data.vendorId, 'vendor');
     }
 
     // Prepare new object with auto-generated ID
@@ -231,6 +226,7 @@ const MasterDataModule = {
     this._assertEntity(entity);
     if (!id) throw new Error('ID is required.');
     if (!patch) throw new Error('Patch data is required.');
+    SheetRepo.assertNoProtectedFields(patch);
 
     const oldRecord = SheetRepo.getRowById(entity, id);
     if (!oldRecord) {
@@ -270,11 +266,15 @@ const MasterDataModule = {
       }
     }
 
-    // Do not allow changing id or createdAt
-    delete patch.id;
-    delete patch.createdAt;
+    // Validate authoritative active parent references on update
+    if (entity === 'clients' && patch.companyId) {
+      SheetRepo.assertActiveReference('companies', patch.companyId, 'company');
+    }
+    if (entity === 'vehicles' && patch.vendorId) {
+      SheetRepo.assertActiveReference('vendors', patch.vendorId, 'vendor');
+    }
 
-    const updated = SheetRepo.updateRow(entity, id, patch, session.userId);
+    const updated = SheetRepo.updateRow(entity, id, patch, session.userId, { requireOcc: true });
 
     // Audit log
     writeAuditLog(entity, id, 'UPDATE', oldRecord, updated, session.userId);
@@ -297,19 +297,18 @@ const MasterDataModule = {
       throw new Error('Record not found with ID "' + id + '" in ' + entity);
     }
 
-    // Check if referenced by active enquiries or bills
-    // Note: Deactivation is allowed because active=false preserves history,
-    // but hard-deletion is completely prevented.
-    const now = new Date().toISOString();
-    const patch = { active: false, deletedAt: now };
+    // Phase 6: Deactivation keeps the record in master (active = false) and preserves all history.
+    // Vehicles must NOT be marked deletedAt or moved to vehicle-trashbin on deactivation.
+    const patch = { active: false };
     if (entity === 'vehicles') {
       patch.vehicleStatus = 'INACTIVE';
+    } else {
+      patch.deletedAt = new Date().toISOString();
     }
     const updated = SheetRepo.updateRow(entity, id, patch, session.userId);
 
-    if (typeof TrashbinModule !== 'undefined' && TrashbinModule.recordDeletion) {
-      var trashCategory = entity === 'vehicles' ? 'vehicle' :
-                          entity === 'vendors' ? 'vendor' :
+    if (entity !== 'vehicles' && typeof TrashbinModule !== 'undefined' && TrashbinModule.recordDeletion) {
+      var trashCategory = entity === 'vendors' ? 'vendor' :
                           entity === 'drivers' ? 'driver' :
                           entity === 'containers' ? 'container' : entity;
       TrashbinModule.recordDeletion(trashCategory, Object.assign({}, oldRecord, patch), session.userId);
@@ -322,6 +321,50 @@ const MasterDataModule = {
       success: true,
       message: entity.slice(0, -1) + ' deactivated successfully.',
       record: updated,
+    };
+  },
+
+  /**
+   * Phase 6: Dependency-safe vehicle deletion (distinct from deactivation).
+   * Blocks deletion when dependent enquiries or loading_expenses exist.
+   */
+  deleteVehicle(id, sessionToken) {
+    const session = requireSession(sessionToken);
+    if (!id) throw new Error('Vehicle ID is required.');
+
+    const existing = SheetRepo.getRowById('vehicles', id);
+    if (!existing) {
+      throw new Error('Vehicle not found with ID "' + id + '".');
+    }
+
+    const activeEnquiries = SheetRepo.getAllRows('enquiries', false).filter((e) => e.vehicleId === id);
+    if (activeEnquiries.length > 0) {
+      const err = new Error('DEPENDENCY_CONFLICT: Cannot delete vehicle "' + id + '" because it is referenced by ' + activeEnquiries.length + ' enquiry record(s). Deactivate it instead.');
+      err.code = 'DEPENDENCY_CONFLICT';
+      throw err;
+    }
+
+    const activeExpenses = SheetRepo.getAllRows('loading_expenses', false).filter((ex) => ex.vehicleId === id);
+    if (activeExpenses.length > 0) {
+      const err = new Error('DEPENDENCY_CONFLICT: Cannot delete vehicle "' + id + '" because it is referenced by ' + activeExpenses.length + ' loading expense record(s). Deactivate it instead.');
+      err.code = 'DEPENDENCY_CONFLICT';
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const patch = { active: false, deletedAt: now, vehicleStatus: 'INACTIVE' };
+    SheetRepo.updateRow('vehicles', id, patch, session.userId);
+
+    if (typeof TrashbinModule !== 'undefined' && TrashbinModule.recordDeletion) {
+      TrashbinModule.recordDeletion('vehicle', Object.assign({}, existing, patch), session.userId);
+    }
+
+    writeAuditLog('vehicles', id, 'DELETE', existing, patch, session.userId);
+
+    return {
+      success: true,
+      id: id,
+      message: 'Vehicle deleted and moved to trashbin.',
     };
   },
 

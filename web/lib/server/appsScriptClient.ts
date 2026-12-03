@@ -14,6 +14,73 @@ export interface ApiResponse<T = unknown> {
 }
 
 /**
+ * Translates an Apps Script ApiResponse into an appropriate HTTP status code.
+ */
+export function getHttpStatusForApiResponse<T = unknown>(result: ApiResponse<T>): number {
+  if (result.success) return 200;
+
+  const code = result.errors?.[0]?.code || '';
+  const msg = (result.message || '').toLowerCase();
+
+  if (
+    code === 'UNAUTHORIZED' ||
+    code === 'APPS_SCRIPT_AUTH_ERROR' ||
+    msg.includes('authentication required') ||
+    msg.includes('session invalid') ||
+    msg.includes('session expired') ||
+    msg.startsWith('unauthorized')
+  ) {
+    return 401;
+  }
+
+  if (code === 'IDEMPOTENCY_KEY_REUSE') {
+    return 422;
+  }
+
+  if (
+    code === 'CONCURRENCY_CONFLICT' ||
+    code === 'DEPENDENCY_CONFLICT' ||
+    code === 'CORRUPT_VERSION_STATE' ||
+    code === 'DUPLICATE_PRIMARY_KEY' ||
+    code === 'FENCING_VIOLATION' ||
+    code === 'IDEMPOTENCY_IN_PROGRESS' ||
+    code === 'RECONCILIATION_REQUIRED' ||
+    msg.includes('concurrency_conflict') ||
+    msg.includes('dependency_conflict')
+  ) {
+    return 409;
+  }
+
+  if (
+    code === 'FORBIDDEN' ||
+    msg.startsWith('forbidden:') ||
+    msg.includes('insufficient privileges')
+  ) {
+    return 403;
+  }
+
+  if (
+    code === 'INTERNAL_ERROR' ||
+    code === 'LEDGER_UNAVAILABLE' ||
+    code === 'LEDGER_CORRUPT' ||
+    code === 'JOURNAL_UNAVAILABLE' ||
+    code === 'JOURNAL_CORRUPT' ||
+    code === 'SECURITY_MISCONFIGURATION' ||
+    code === 'BACKEND_CONNECTION_ERROR' ||
+    code === 'INVALID_JSON_RESPONSE' ||
+    code === 'APPS_SCRIPT_404' ||
+    msg.includes('unexpected server error') ||
+    msg.includes('configuration error') ||
+    msg.includes('failed to communicate with google apps script') ||
+    msg.includes('failed to connect to google sheet')
+  ) {
+    return 500;
+  }
+
+  return 400;
+}
+
+/**
  * Server-side helper function to invoke Google Apps Script Web App
  * STRICT RULE R5: Only invoked from Next.js server Route Handlers under /web/app/api/**.
  */
@@ -90,26 +157,6 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
 
       // Check if response is HTML (Google authorization prompt or 404 page during warm-up)
       if (text.includes('<html') || text.includes('<!DOCTYPE html>')) {
-        // Fallback: Attempt GET request via doGet which can succeed even if POST endpoint is warming up
-        try {
-          const fallbackUrl = `${execUrl}?action=${encodeURIComponent(action)}&data=${encodeURIComponent(requestBody)}`;
-          const fallbackRes = await fetch(fallbackUrl, {
-            method: 'GET',
-            headers: { 'x-tms-proxy-secret': sharedSecret || '' },
-            redirect: 'follow',
-            signal: AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined,
-          });
-          const fallbackText = await fallbackRes.text();
-          if (fallbackText && !fallbackText.includes('<html') && !fallbackText.includes('<!DOCTYPE html>')) {
-            const fbJson = JSON.parse(fallbackText) as ApiResponse<TResult>;
-            if (fbJson && fbJson.success !== undefined) {
-              return fbJson;
-            }
-          }
-        } catch {
-          // ignore fallback error and proceed to retry
-        }
-
         if (response.status === 404 || text.includes('404 Not Found') || text.includes('The requested URL was not found')) {
           if (attempt < maxAttempts) {
             await new Promise((r) => setTimeout(r, backoffDelays[attempt - 1]));
@@ -136,30 +183,6 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
       // Parse JSON response
       try {
         const jsonResult = JSON.parse(text) as ApiResponse<TResult>;
-
-        // If GAS redirected to doGet ping instead of executing action
-        if (
-          jsonResult &&
-          typeof jsonResult.message === 'string' &&
-          (jsonResult.message.includes('Send POST') || jsonResult.message.includes('Web App is active')) &&
-          (!jsonResult.data || typeof jsonResult.data !== 'object' || Object.keys(jsonResult.data).length <= 4)
-        ) {
-          try {
-            const fallbackUrl = `${execUrl}?action=${encodeURIComponent(action)}&data=${encodeURIComponent(requestBody)}`;
-            const fallbackRes = await fetch(fallbackUrl, {
-              method: 'GET',
-              headers: { 'x-tms-proxy-secret': sharedSecret || '' },
-              redirect: 'follow',
-            });
-            const fallbackText = await fallbackRes.text();
-            if (fallbackText && !fallbackText.includes('<html')) {
-              return JSON.parse(fallbackText) as ApiResponse<TResult>;
-            }
-          } catch {
-            // continue with normal flow
-          }
-        }
-
         return jsonResult;
       } catch (parseErr) {
         if (attempt < maxAttempts) {

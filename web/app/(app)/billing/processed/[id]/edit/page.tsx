@@ -7,6 +7,7 @@ import { useRouter, useParams } from 'next/navigation';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
+import { parseToPaise, addPaise, paiseToRupeesNumber } from '@/lib/utils/finance';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 
 const { Title, Text } = Typography;
@@ -66,17 +67,31 @@ export default function EditProcessedBillPage() {
     );
   };
 
-  const totalAmount = items.reduce((sum, it) => sum + (parseFloat(it.amount as any) || 0), 0);
+  const totalAmount = paiseToRupeesNumber(
+    items.reduce((sumPaise, it) => {
+      try {
+        if (it.amount === null || it.amount === undefined || String(it.amount).trim() === '') return sumPaise;
+        return addPaise(sumPaise, parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+      } catch {
+        return sumPaise;
+      }
+    }, 0)
+  );
 
   const handleSave = async () => {
     setSubmitting(true);
     try {
       const values = await form.validateFields();
+      const idempotencyKey = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `edit-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const payload = {
         isProcessed: true,
         billingDate: values.billingDate.format('YYYY-MM-DD'),
         remarks: values.remarks,
-        items
+        items,
+        expectedUpdatedAt: bill?.updatedAt,
+        idempotencyKey,
       };
 
       const res = await axios.put(`/api/billing/bills/${id}`, payload);

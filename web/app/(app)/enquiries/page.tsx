@@ -17,7 +17,9 @@ import {
   Row,
   Col,
   Breadcrumb,
+  Alert,
 } from 'antd';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   PlusOutlined,
   SearchOutlined,
@@ -86,17 +88,21 @@ interface EnquiryRow {
 export default function EnquiriesListPage() {
   const router = useRouter();
   const { isDark } = useTheme();
+  const queryClient = useQueryClient();
 
-  // Table Data State
-  const [data, setData] = useState<EnquiryRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [total, setTotal] = useState(0);
-
-  // Pagination & Sorting State
-  const [page, setPage] = useState(1);
+  // Pagination & Sorting State (Cursor-based)
+  const [cursorStack, setCursorStack] = useState<(string | null)[]>([null]);
+  const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(15);
   const [sortField, setSortField] = useState('enquiryNumber');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  const setPage = useCallback((p: number) => {
+    if (p <= 1) {
+      setCursorStack([null]);
+      setPageIndex(0);
+    }
+  }, []);
 
   // Filter States
   const [search, setSearch] = useState('');
@@ -108,6 +114,8 @@ export default function EnquiriesListPage() {
   const [dateRange, setDateRange] = useState<[string, string] | null>(null);
   const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<Record<string, boolean>>({});
   const [hasBootstrapped, setHasBootstrapped] = useState(false);
+
+  const currentCursor = cursorStack[pageIndex] ?? null;
 
   const handleToggleVehicleStatus = async (record: EnquiryRow, newStatus: boolean) => {
     setVehicleStatusOverrides((prev) => ({
@@ -131,21 +139,40 @@ export default function EnquiriesListPage() {
     }
   };
 
-  // Fetch enquiries
-  const fetchEnquiries = useCallback(async () => {
-    setLoading(true);
-    try {
+  // Fetch enquiries via React Query with deterministic backend cursor
+  const enquiriesQuery = useQuery({
+    queryKey: [
+      'enquiries',
+      'list',
+      {
+        cursor: currentCursor,
+        pageSize,
+        sortField,
+        sortOrder,
+        search: search.trim(),
+        companyId: companyId || null,
+        clientId: clientId || null,
+        vendorId: vendorId || null,
+        loadingType: loadingType || null,
+        stage: stage || null,
+        dateFrom: dateRange?.[0] || null,
+        dateTo: dateRange?.[1] || null,
+      },
+    ],
+    queryFn: async () => {
       const query = new URLSearchParams({
-        page: String(page),
+        page: String(pageIndex + 1),
         limit: String(pageSize),
         sortField,
         sortOrder,
       });
 
-      if (!hasBootstrapped) {
+      if (currentCursor) {
+        query.set('cursor', currentCursor);
+      }
+      if (!hasBootstrapped && !currentCursor) {
         query.set('bootstrap', 'true');
       }
-
       if (search.trim()) query.set('search', search.trim());
       if (companyId) query.set('companyId', companyId);
       if (clientId) query.set('clientId', clientId);
@@ -158,35 +185,48 @@ export default function EnquiriesListPage() {
       }
 
       const res = await apiClient.get<any>(`/enquiries?${query.toString()}`);
-      if (res.data.success && res.data.data) {
-        const rawItems = res.data.data.items || [];
-        const sortedItems = [...rawItems].sort((a: any, b: any) => {
-          if (sortField === 'enquiryNumber') {
-            const numA = parseInt(String(a.enquiryNumber || a.id || '').replace(/\D/g, ''), 10) || 0;
-            const numB = parseInt(String(b.enquiryNumber || b.id || '').replace(/\D/g, ''), 10) || 0;
-            if (numA !== numB) return sortOrder === 'asc' ? numA - numB : numB - numA;
-          }
-          return 0;
-        });
-        setData(sortedItems);
-        setTotal(res.data.data.total || 0);
-        if (!hasBootstrapped) {
-          setHasBootstrapped(true);
+      if (!res.data?.success || !res.data?.data) {
+        const code = res.data?.errors?.[0]?.code;
+        if (code === 'INVALID_CURSOR') {
+          setCursorStack([null]);
+          setPageIndex(0);
         }
-      } else {
-        message.error(res.data.message || 'Failed to load enquiries');
+        throw new Error(res.data?.message || 'Failed to load enquiries');
       }
-    } catch (err: any) {
-      console.error('Fetch enquiries error', err);
-      message.error(err.response?.data?.message || 'Error fetching enquiries');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, pageSize, sortField, sortOrder, search, companyId, clientId, vendorId, loadingType, stage, dateRange, hasBootstrapped]);
+      if (!hasBootstrapped) {
+        setHasBootstrapped(true);
+      }
+      return res.data.data as {
+        items: EnquiryRow[];
+        total: number;
+        nextCursor: string | null;
+        hasMore: boolean;
+      };
+    },
+    retry: (failureCount, err: any) => {
+      const code = err?.response?.data?.errors?.[0]?.code;
+      if (code === 'INVALID_CURSOR') return false;
+      return failureCount < 1;
+    },
+  });
 
   useEffect(() => {
-    fetchEnquiries();
-  }, [fetchEnquiries]);
+    if (enquiriesQuery.isError) {
+      const err: any = enquiriesQuery.error;
+      const code = err?.response?.data?.errors?.[0]?.code;
+      if (code === 'INVALID_CURSOR') {
+        message.warning('Pagination cursor expired or invalid. Returned to first page.');
+        setCursorStack([null]);
+        setPageIndex(0);
+      }
+    }
+  }, [enquiriesQuery.isError, enquiriesQuery.error]);
+
+  const data = enquiriesQuery.data?.items || [];
+  const nextCursor = enquiriesQuery.data?.nextCursor || null;
+  const hasMore = Boolean(enquiriesQuery.data?.hasMore);
+  const loading = enquiriesQuery.isLoading || enquiriesQuery.isFetching;
+  const fetchEnquiries = useCallback(() => enquiriesQuery.refetch(), [enquiriesQuery]);
 
   // Handle Delete
   const handleDelete = async (id: string, record: EnquiryRow) => {
@@ -199,7 +239,7 @@ export default function EnquiriesListPage() {
       const res = await apiClient.delete<any>(`/enquiries/${id}`);
       if (res.data.success) {
         message.success(`Enquiry ${record.transactionNumber || id} deleted successfully`);
-        fetchEnquiries();
+        await queryClient.invalidateQueries({ queryKey: ['enquiries'] });
       } else {
         message.error(res.data.message || 'Failed to delete enquiry');
       }
@@ -250,7 +290,7 @@ export default function EnquiriesListPage() {
   const handleExportAll = async () => {
     try {
       message.loading({ content: 'Fetching all enquiries for export...', key: 'exportEnq' });
-      const res = await apiClient.get<any>('/enquiries?limit=3000');
+      const res = await apiClient.get<any>('/enquiries?exportAll=true&limit=3000');
       const allItems = res.data?.data?.items || data;
       if (allItems.length === 0) {
         message.warning({ content: 'No enquiries available to export', key: 'exportEnq' });
@@ -558,7 +598,10 @@ export default function EnquiriesListPage() {
               placeholder="Search Enquiry, TXN, Vehicle, Driver..."
               prefix={<SearchOutlined />}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               onPressEnter={() => {
                 setPage(1);
                 fetchEnquiries();
@@ -683,6 +726,20 @@ export default function EnquiriesListPage() {
       </Card>
 
       {/* ENQUIRIES DATA TABLE */}
+      {enquiriesQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="Failed to load fresh enquiries"
+          description={(enquiriesQuery.error as Error)?.message || 'Please retry or reset filters.'}
+          action={
+            <Button size="small" onClick={() => enquiriesQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
       <Card style={{ boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }} bodyStyle={{ padding: 0 }}>
         <Table<EnquiryRow>
           columns={columns}
@@ -739,25 +796,76 @@ export default function EnquiriesListPage() {
             ),
             rowExpandable: () => true,
           }}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            pageSizeOptions: ['15', '30', '50', '100'],
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
-            showTotal: (t, range) => `Showing ${range[0]}-${range[1]} of ${t} enquiries`,
-          }}
+          pagination={false}
           onChange={(_, __, sorter: any) => {
             if (sorter && sorter.field) {
               setSortField(sorter.field);
               setSortOrder(sorter.order === 'ascend' ? 'asc' : 'desc');
+              setCursorStack([null]);
+              setPageIndex(0);
             }
           }}
         />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid #f0f0f0', flexWrap: 'wrap', gap: 12 }}>
+          <Space size="small">
+            <Text type="secondary">
+              Page {pageIndex + 1} · Showing {data.length} enquiries
+            </Text>
+            {enquiriesQuery.isFetching && !enquiriesQuery.isLoading && (
+              <Tag color="processing">Refreshing...</Tag>
+            )}
+          </Space>
+          <Space size="small">
+            <Select
+              size="small"
+              value={pageSize}
+              onChange={(ps) => {
+                setPageSize(ps);
+                setCursorStack([null]);
+                setPageIndex(0);
+              }}
+              options={[
+                { value: 15, label: '15 / page' },
+                { value: 30, label: '30 / page' },
+                { value: 50, label: '50 / page' },
+                { value: 100, label: '100 / page' },
+              ]}
+            />
+            <Button
+              size="small"
+              disabled={pageIndex === 0 || loading}
+              onClick={() => {
+                setCursorStack([null]);
+                setPageIndex(0);
+              }}
+            >
+              First
+            </Button>
+            <Button
+              size="small"
+              disabled={pageIndex === 0 || loading}
+              onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              size="small"
+              type="primary"
+              disabled={!hasMore || !nextCursor || loading}
+              onClick={() => {
+                if (!nextCursor) return;
+                setCursorStack((prev) => {
+                  const next = prev.slice(0, pageIndex + 1);
+                  next.push(nextCursor);
+                  return next;
+                });
+                setPageIndex((i) => i + 1);
+              }}
+            >
+              Next
+            </Button>
+          </Space>
+        </div>
       </Card>
     </div>
   );

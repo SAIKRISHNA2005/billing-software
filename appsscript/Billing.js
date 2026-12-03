@@ -53,6 +53,7 @@ var BillingModule = (function () {
           (e.containerNo || '').toLowerCase().indexOf(q) !== -1
         );
       });
+    }
     // Apply date range filters
     if (params.dateFrom) {
       pending = pending.filter(function (e) {
@@ -71,14 +72,14 @@ var BillingModule = (function () {
       });
     }
 
-    // Format output items with suggested amount
+    // Format output items with suggested amount (integer paise)
     var items = pending.map(function (e) {
-      var freight = parseFloat(e.freightAmount) || 0;
-      var halting = parseFloat(e.haltingAmount) || 0;
-      var otherCharges = parseFloat(e.otherCharges) || 0;
-      var advanceAmount = parseFloat(e.advanceAmount) || 0;
-      var extraAdvance = parseFloat(e.extraAdvance) || 0;
-      var totalAdvance = advanceAmount + extraAdvance;
+      var freightPaise = FinanceUtils.parseOptionalStoredToPaise(e.freightAmount, { allowNegative: false });
+      var haltingPaise = FinanceUtils.parseOptionalStoredToPaise(e.haltingAmount, { allowNegative: false });
+      var otherPaise = FinanceUtils.parseOptionalStoredToPaise(e.otherCharges, { allowNegative: false });
+      var advancePaise = FinanceUtils.parseOptionalStoredToPaise(e.advanceAmount, { allowNegative: false });
+      var extraAdvancePaise = FinanceUtils.parseOptionalStoredToPaise(e.extraAdvance, { allowNegative: false });
+      var totalAdvancePaise = FinanceUtils.addPaise(advancePaise, extraAdvancePaise);
 
       var customCharges = [];
       try {
@@ -90,14 +91,22 @@ var BillingModule = (function () {
       } catch (err) {
         customCharges = [];
       }
-      var customTotal = 0;
+      var customTotalPaise = 0;
       if (Array.isArray(customCharges)) {
         customCharges.forEach(function (cc) {
-          customTotal += parseFloat(cc.amount || cc.chargeAmount || 0) || 0;
+          customTotalPaise = FinanceUtils.addPaise(
+            customTotalPaise,
+            FinanceUtils.parseOptionalStoredToPaise(cc.amount !== undefined ? cc.amount : cc.chargeAmount, { allowNegative: false })
+          );
         });
       }
 
-      var suggestedAmount = Math.max(0, freight + halting + otherCharges + customTotal - totalAdvance);
+      var grossPaise = FinanceUtils.sumPaise([freightPaise, haltingPaise, otherPaise, customTotalPaise]);
+      var suggestedPaise = Math.max(0, FinanceUtils.subPaise(grossPaise, totalAdvancePaise));
+      var freight = FinanceUtils.paiseToRupeesNumber(freightPaise);
+      var halting = FinanceUtils.paiseToRupeesNumber(haltingPaise);
+      var otherCharges = FinanceUtils.paiseToRupeesNumber(otherPaise);
+      var suggestedAmount = FinanceUtils.paiseToRupeesNumber(suggestedPaise);
 
       return {
         enquiryId: e.id,
@@ -147,10 +156,114 @@ var BillingModule = (function () {
   /**
    * Creates a DRAFT bill from selected enquiries
    */
-  function createBill(payload) {
+  function batchInsertBillItems(itemsToInsert) {
+    if (!itemsToInsert || itemsToInsert.length === 0) return;
+    var sheet = SheetRepoModule.getSheet(BILL_ITEMS_SHEET);
+    var headers = SHEET_SCHEMAS[BILL_ITEMS_SHEET];
+    var now = new Date().toISOString();
+    var rows = itemsToInsert.map(function (item) {
+      var rec = Object.assign({}, item, { createdAt: item.createdAt || now, updatedAt: item.updatedAt || now });
+      return headers.map(function (h) {
+        return Object.prototype.hasOwnProperty.call(rec, h) && rec[h] !== undefined ? rec[h] : '';
+      });
+    });
+    var startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, rows.length, headers.length).setValues(rows);
+    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
+  }
+
+  function compensateBillSaga(operationId, reason) {
+    var hasJournal = typeof OperationJournalModule !== 'undefined';
+    var entry = hasJournal && operationId ? OperationJournalModule.getEntry(operationId) : null;
+    if (!entry) {
+      return { compensated: false, reason: 'No journal entry found' };
+    }
+    var billId = entry.billId;
+    var snapshots = {};
+    try { snapshots = JSON.parse(entry.enquirySnapshotsJson || '{}'); } catch (e) {}
+    var enquiryIds = [];
+    try { enquiryIds = JSON.parse(entry.enquiryIdsJson || '[]'); } catch (e) {}
+
+    // 1. Selectively revert ONLY enquiries demonstrably owned by this billId and untouched by others
+    for (var i = 0; i < enquiryIds.length; i++) {
+      var eId = enquiryIds[i];
+      var currentEnq = SheetRepoModule.getRowById(ENQUIRIES_SHEET, eId);
+      if (!currentEnq) continue;
+      if (currentEnq.billId === billId && currentEnq.stage === 'BILLING') {
+        var snap = snapshots[eId] || { originalStage: 'COMPLETED', originalBillId: '' };
+        try {
+          SheetRepoModule.updateRow(ENQUIRIES_SHEET, eId, {
+            stage: snap.originalStage || 'COMPLETED',
+            billId: snap.originalBillId || '',
+          }, undefined, {
+            requireOcc: true,
+            expectedUpdatedAt: currentEnq.updatedAt,
+          });
+        } catch (occErr) {
+          if (hasJournal) OperationJournalModule.markReconciliationRequired(operationId, 'Compensation OCC conflict on enquiry ' + eId);
+          throw occErr;
+        }
+      } else if (currentEnq.billId && currentEnq.billId !== billId) {
+        // Legitimate concurrent change by another operation -> do NOT overwrite!
+        if (hasJournal) OperationJournalModule.markReconciliationRequired(operationId, 'Enquiry ' + eId + ' modified by another operation during compensation');
+        return { compensated: false, reconciliationRequired: true };
+      }
+    }
+
+    // 2. Soft-delete ONLY draft bill_items & draft bill owned by this billId (preserving audit trail)
+    var existingBill = SheetRepoModule.getRowById(BILLS_SHEET, billId);
+    if (existingBill && existingBill.status === 'PROCESSED') {
+      if (hasJournal) OperationJournalModule.markReconciliationRequired(operationId, 'Cannot compensate PROCESSED bill ' + billId);
+      return { compensated: false, reconciliationRequired: true };
+    }
+
+    var allItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET);
+    for (var j = 0; j < allItems.length; j++) {
+      if (allItems[j].billId === billId && !allItems[j].deletedAt) {
+        SheetRepoModule.deleteRow(BILL_ITEMS_SHEET, allItems[j].id);
+      }
+    }
+    if (existingBill && !existingBill.deletedAt) {
+      SheetRepoModule.deleteRow(BILLS_SHEET, billId);
+    }
+
+    if (hasJournal) {
+      OperationJournalModule.markCompensated(operationId, reason || 'Selective saga compensation completed');
+    }
+    return { compensated: true, billId: billId };
+  }
+
+  function createBill(payload, sagaOpts) {
+    sagaOpts = sagaOpts || {};
     if (!payload || !payload.companyId || !payload.clientId || !payload.enquiryIds || payload.enquiryIds.length === 0) {
       throw new Error('companyId, clientId, and non-empty enquiryIds array are required to create a bill.');
     }
+
+    // Historical billing rule: company and client records must exist, and their IDs must match
+    // the already-COMPLETED unbilled enquiries below (allowing billing after master deactivation).
+    var company = SheetRepoModule.getRowById('companies', payload.companyId);
+    if (!company) {
+      var cmpErr = new Error('Referenced company ID "' + payload.companyId + '" does not exist.');
+      cmpErr.code = 'INVALID_REFERENCE';
+      throw cmpErr;
+    }
+    var client = SheetRepoModule.getRowById('clients', payload.clientId);
+    if (!client) {
+      var cliErr = new Error('Referenced client ID "' + payload.clientId + '" does not exist.');
+      cliErr.code = 'INVALID_REFERENCE';
+      throw cliErr;
+    }
+
+    var hasJournal = typeof OperationJournalModule !== 'undefined' && Boolean(sagaOpts.operationId);
+    var opId = sagaOpts.operationId || '';
+    var existingJournal = hasJournal ? OperationJournalModule.getEntry(opId) : null;
+    if (existingJournal && (existingJournal.status === 'RECONCILIATION_REQUIRED' || existingJournal.status === 'COMPENSATED')) {
+      var blockedErr = new Error('RECONCILIATION_REQUIRED: Bill saga ' + opId + ' is in terminal state ' + existingJournal.status);
+      blockedErr.code = 'RECONCILIATION_REQUIRED';
+      throw blockedErr;
+    }
+
+    var billId = payload._preparedId ? String(payload._preparedId) : ('BIL-' + (opId || (Date.now() % 1000000)));
 
     var enquiries = SheetRepoModule.getAllRows(ENQUIRIES_SHEET);
     var targetEnquiries = enquiries.filter(function (e) {
@@ -161,17 +274,31 @@ var BillingModule = (function () {
       throw new Error('One or more selected enquiries do not exist.');
     }
 
-    // Validate all enquiries belong to same company & client and are at COMPLETED stage
+    // Validate all enquiries belong to same company & client and are eligible (or owned by this resuming saga)
     targetEnquiries.forEach(function (e) {
       if (e.companyId !== payload.companyId || e.clientId !== payload.clientId) {
         throw new Error('All enquiries in a bill must belong to the same Company and Client.');
       }
-      if ((e.stage || '').toUpperCase() !== 'COMPLETED' || (e.billId && e.billId !== '')) {
-        throw new Error('Enquiry ' + e.id + ' is not unbilled or not in COMPLETED stage.');
+      var ownedByThisSaga = existingJournal && e.billId === billId && (e.stage || '').toUpperCase() === 'BILLING';
+      if (!ownedByThisSaga && ((e.stage || '').toUpperCase() !== 'COMPLETED' || (e.billId && e.billId !== ''))) {
+        if (hasJournal && existingJournal) {
+          OperationJournalModule.markReconciliationRequired(opId, 'Enquiry ' + e.id + ' changed by another operation.');
+        }
+        var conflictErr = new Error('CONCURRENCY_CONFLICT: Enquiry ' + e.id + ' is not unbilled or not in COMPLETED stage.');
+        conflictErr.code = 'CONCURRENCY_CONFLICT';
+        throw conflictErr;
       }
     });
 
-    var billId = 'BIL-' + (Date.now() % 1000000);
+    if (hasJournal) {
+      var resCheck = OperationJournalModule.hasIncompatibleReservationForEnquiries(payload.enquiryIds, opId);
+      if (resCheck.conflict) {
+        var resErr = new Error('CONCURRENCY_CONFLICT: Enquiry ' + resCheck.enquiryId + ' is reserved by active operation ' + resCheck.conflictingOperationId);
+        resErr.code = 'CONCURRENCY_CONFLICT';
+        throw resErr;
+      }
+    }
+
     var now = new Date().toISOString();
     var billingDate = payload.billingDate || new Date().toISOString().substring(0, 10);
 
@@ -180,33 +307,33 @@ var BillingModule = (function () {
     if (!lineItems || lineItems.length === 0) {
       lineItems = [];
       targetEnquiries.forEach(function (e) {
-        var freight = parseFloat(e.freightAmount) || 0;
-        var halting = parseFloat(e.haltingAmount) || 0;
-        var otherCharges = parseFloat(e.otherCharges) || 0;
+        var freightPaise = FinanceUtils.parseOptionalStoredToPaise(e.freightAmount, { allowNegative: false });
+        var haltingPaise = FinanceUtils.parseOptionalStoredToPaise(e.haltingAmount, { allowNegative: false });
+        var otherPaise = FinanceUtils.parseOptionalStoredToPaise(e.otherCharges, { allowNegative: false });
         var enqLabel = e.enquiryNumber || e.id;
 
-        if (freight > 0) {
+        if (freightPaise > 0) {
           lineItems.push({
             description: 'Transportation Charges (Enquiry ' + enqLabel + ')',
-            amount: freight,
+            amount: FinanceUtils.paiseToRupeesNumber(freightPaise),
             enquiryId: e.id
           });
         }
 
-        if (halting > 0) {
+        if (haltingPaise > 0) {
           var haltingDays = parseInt(e.haltingDays, 10) || 0;
           var haltingDesc = haltingDays > 0 ? ('Halting Charges (' + haltingDays + ' Days) (Enquiry ' + enqLabel + ')') : ('Halting Charges (Enquiry ' + enqLabel + ')');
           lineItems.push({
             description: haltingDesc,
-            amount: halting,
+            amount: FinanceUtils.paiseToRupeesNumber(haltingPaise),
             enquiryId: e.id
           });
         }
 
-        if (otherCharges > 0) {
+        if (otherPaise > 0) {
           lineItems.push({
             description: 'Other Charges (Enquiry ' + enqLabel + ')',
-            amount: otherCharges,
+            amount: FinanceUtils.paiseToRupeesNumber(otherPaise),
             enquiryId: e.id
           });
         }
@@ -220,11 +347,11 @@ var BillingModule = (function () {
         }
         if (Array.isArray(customList)) {
           customList.forEach(function (cc) {
-            var ccAmt = parseFloat(cc.amount || cc.chargeAmount) || 0;
-            if (ccAmt > 0) {
+            var ccPaise = FinanceUtils.parseOptionalStoredToPaise(cc.amount !== undefined ? cc.amount : cc.chargeAmount, { allowNegative: false });
+            if (ccPaise > 0) {
               lineItems.push({
                 description: (cc.name || 'Custom Charge') + ' (Enquiry ' + enqLabel + ')',
-                amount: ccAmt,
+                amount: FinanceUtils.paiseToRupeesNumber(ccPaise),
                 enquiryId: e.id
               });
             }
@@ -232,67 +359,176 @@ var BillingModule = (function () {
         }
 
         // Deduct advance and extra advance
-        var advance = (parseFloat(e.advanceAmount) || 0) + (parseFloat(e.extraAdvance) || 0);
-        if (advance > 0) {
+        var advPaise = FinanceUtils.addPaise(
+          FinanceUtils.parseOptionalStoredToPaise(e.advanceAmount, { allowNegative: false }),
+          FinanceUtils.parseOptionalStoredToPaise(e.extraAdvance, { allowNegative: false })
+        );
+        if (advPaise > 0) {
           lineItems.push({
             description: 'Less: Advance Received (Enquiry ' + enqLabel + ')',
-            amount: -advance,
+            amount: FinanceUtils.paiseToRupeesNumber(-advPaise),
             enquiryId: e.id
           });
         }
       });
     }
 
-    var totalAmount = 0;
+    var totalPaise = 0;
     lineItems.forEach(function (item) {
-      totalAmount += parseFloat(item.amount) || 0;
+      var itemPaise = FinanceUtils.parseToPaise(item.amount, { allowNegative: true, allowZero: true });
+      totalPaise = FinanceUtils.addPaise(totalPaise, itemPaise);
+    });
+    var totalAmount = FinanceUtils.paiseToRupeesNumber(totalPaise);
+
+    var expectedItemIds = lineItems.map(function (_item, idx) {
+      return 'BIT-' + (opId || billId) + '-' + (idx + 1);
     });
 
-    var billRecord = {
-      id: billId,
-      billNumber: '',
-      billSeq: 0,
-      financialYear: '',
-      status: 'DRAFT',
-      billingDate: billingDate,
-      companyId: payload.companyId,
-      clientId: payload.clientId,
-      totalAmount: totalAmount,
-      remarks: payload.remarks || '',
-      processedAt: '',
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: ''
-    };
-
-    SheetRepoModule.insertRow(BILLS_SHEET, billRecord);
-
-    // Write bill items
-    lineItems.forEach(function (item, index) {
-      var itemRecord = {
-        id: 'BIT-' + Date.now() + '-' + index,
-        billId: billId,
-        enquiryId: item.enquiryId || '',
-        description: item.description || 'Line Item',
-        amount: parseFloat(item.amount) || 0,
-        sortOrder: index + 1,
-        createdAt: now,
-        updatedAt: now
-      };
-      SheetRepoModule.insertRow(BILL_ITEMS_SHEET, itemRecord);
-    });
-
-    // Update enquiries stage to BILLING and set billId
-    targetEnquiries.forEach(function (e) {
-      SheetRepoModule.updateRow(ENQUIRIES_SHEET, e.id, {
-        stage: 'BILLING',
-        billId: billId,
-        updatedAt: now
+    var enquirySnapshots = {};
+    if (existingJournal && existingJournal.enquirySnapshotsJson) {
+      try { enquirySnapshots = JSON.parse(existingJournal.enquirySnapshotsJson); } catch (e) {}
+    } else {
+      targetEnquiries.forEach(function (e) {
+        enquirySnapshots[e.id] = {
+          originalStage: e.stage || 'COMPLETED',
+          originalBillId: e.billId || '',
+          expectedUpdatedAt: e.updatedAt || '',
+        };
       });
-      AuditModule.writeAuditLog('enquiries', e.id, 'MOVE_STAGE_BILLING', e.stage, 'BILLING');
-    });
+    }
 
-    AuditModule.writeAuditLog('bills', billId, 'CREATE_DRAFT_BILL', '', JSON.stringify(billRecord));
+    // Step 5: Record operation journal entry BEFORE business side effects
+    if (hasJournal) {
+      OperationJournalModule.reserveEntry({
+        operationId: opId,
+        operationType: 'bill.create',
+        idempotencyKey: sagaOpts.idempotencyKey || '',
+        requestHash: sagaOpts.requestHash || '',
+        enquiryIds: payload.enquiryIds,
+        billId: billId,
+        expectedItemIds: expectedItemIds,
+        enquirySnapshots: enquirySnapshots,
+        ownerToken: sagaOpts.ownerToken || '',
+      });
+      if (typeof sagaOpts.onAfterJournalReserve === 'function') sagaOpts.onAfterJournalReserve(billId, opId);
+    }
+
+    // Step 6: Create draft bill header (idempotent if resuming)
+    var existingHeader = SheetRepoModule.getRowById(BILLS_SHEET, billId);
+    if (!existingHeader) {
+      var billRecord = {
+        id: billId,
+        billNumber: '',
+        billSeq: 0,
+        financialYear: '',
+        status: 'DRAFT',
+        billingDate: billingDate,
+        companyId: payload.companyId,
+        clientId: payload.clientId,
+        totalAmount: totalAmount,
+        remarks: payload.remarks || '',
+        processedAt: '',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: ''
+      };
+      SheetRepoModule.insertRow(BILLS_SHEET, billRecord);
+    }
+    var verifiedHeader = SheetRepoModule.getRowById(BILLS_SHEET, billId);
+    if (!verifiedHeader) {
+      if (hasJournal) OperationJournalModule.markReconciliationRequired(opId, 'Bill header verification failed');
+      throw new Error('RECONCILIATION_REQUIRED: Bill header verification failed for ' + billId);
+    }
+    if (hasJournal) {
+      OperationJournalModule.advanceStep(opId, 'HEADER_CREATED', 'IN_PROGRESS', 'Draft bill header persisted');
+      if (typeof sagaOpts.onAfterHeaderCreate === 'function') sagaOpts.onAfterHeaderCreate(billId, opId);
+    }
+
+    // Step 7: Batch-insert missing bill items with deterministic IDs
+    var existingBillItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET).filter(function (it) {
+      return it.billId === billId && !it.deletedAt;
+    });
+    var existingItemIdSet = {};
+    existingBillItems.forEach(function (it) { existingItemIdSet[it.id] = true; });
+
+    var missingItems = [];
+    lineItems.forEach(function (item, index) {
+      var detItemId = expectedItemIds[index];
+      if (!existingItemIdSet[detItemId]) {
+        missingItems.push({
+          id: detItemId,
+          billId: billId,
+          enquiryId: item.enquiryId || '',
+          description: item.description || 'Line Item',
+          amount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseToPaise(item.amount, { allowNegative: true, allowZero: true })),
+          sortOrder: index + 1,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: ''
+        });
+      }
+    });
+    batchInsertBillItems(missingItems);
+    if (hasJournal) {
+      OperationJournalModule.advanceStep(opId, 'ITEMS_INSERTED', 'IN_PROGRESS', 'Bill items batch verified (' + expectedItemIds.length + ')');
+      if (typeof sagaOpts.onAfterItemsInsert === 'function') sagaOpts.onAfterItemsInsert(billId, opId);
+    }
+
+    // Step 8: Conditionally update linked enquiries with OCC
+    for (var i = 0; i < payload.enquiryIds.length; i++) {
+      var eId = payload.enquiryIds[i];
+      var currentEnq = SheetRepoModule.getRowById(ENQUIRIES_SHEET, eId);
+      if (currentEnq && currentEnq.billId === billId && (currentEnq.stage || '').toUpperCase() === 'BILLING') {
+        continue; // Already linked by this saga
+      }
+      var snap = enquirySnapshots[eId] || {};
+      try {
+        SheetRepoModule.updateRow(ENQUIRIES_SHEET, eId, {
+          stage: 'BILLING',
+          billId: billId,
+        }, undefined, {
+          requireOcc: true,
+          expectedUpdatedAt: snap.expectedUpdatedAt,
+        });
+        AuditModule.writeAuditLog('enquiries', eId, 'MOVE_STAGE_BILLING', snap.originalStage || 'COMPLETED', 'BILLING');
+      } catch (enqErr) {
+        if (hasJournal && !sagaOpts.skipAutoCompensate) {
+          compensateBillSaga(opId, 'Enquiry update conflict/failure on ' + eId + ': ' + enqErr.message);
+        } else if (hasJournal) {
+          OperationJournalModule.markReconciliationRequired(opId, 'Enquiry update failed on ' + eId + ': ' + enqErr.message);
+        }
+        throw enqErr;
+      }
+      if (typeof sagaOpts.onAfterSingleEnquiryUpdate === 'function') sagaOpts.onAfterSingleEnquiryUpdate(eId, i);
+    }
+    if (hasJournal) {
+      OperationJournalModule.advanceStep(opId, 'ENQUIRIES_LINKED', 'IN_PROGRESS', 'All selected enquiries linked');
+      if (typeof sagaOpts.onAfterEnquiriesLink === 'function') sagaOpts.onAfterEnquiriesLink(billId, opId);
+    }
+
+    // Step 9: Authoritative verification of bill, items, and enquiries
+    var authBill = SheetRepoModule.getRowById(BILLS_SHEET, billId);
+    var authItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET).filter(function (it) {
+      return it.billId === billId && !it.deletedAt;
+    });
+    var authEnquiries = payload.enquiryIds.map(function (eid) { return SheetRepoModule.getRowById(ENQUIRIES_SHEET, eid); });
+    var allVerified = Boolean(authBill) &&
+      authItems.length === expectedItemIds.length &&
+      authEnquiries.every(function (e) { return e && e.billId === billId && (e.stage || '').toUpperCase() === 'BILLING'; });
+
+    if (!allVerified) {
+      if (hasJournal) OperationJournalModule.markReconciliationRequired(opId, 'Post-execution authoritative verification failed');
+      var verErr = new Error('RECONCILIATION_REQUIRED: Authoritative verification failed for bill ' + billId);
+      verErr.code = 'RECONCILIATION_REQUIRED';
+      throw verErr;
+    }
+
+    // Step 10: Mark operation completed only after all steps confirmed
+    if (hasJournal) {
+      OperationJournalModule.markCompleted(opId, 'Bill saga completed and verified');
+    }
+
+    AuditModule.writeAuditLog('bills', billId, 'CREATE_DRAFT_BILL', '', JSON.stringify(authBill));
 
     return getBill(billId);
   }
@@ -329,6 +565,64 @@ var BillingModule = (function () {
     return { success: true, message: 'Draft bill deleted successfully.' };
   }
 
+  var VERIFIED_SYNTHETIC_BILL_IDS = {
+    'BIL-OP-A10F332E8210CF49': true,
+    'BIL-OP-CC25B5D18AA11A7A': true,
+    'BIL-OP-79E70BC00048B261': true,
+    'BIL-OP-93D98A21E1E543A5': true,
+    'BIL-OP-D0C58D67BB864D9B': true,
+    'BIL-OP-BE2B4B8E5504AD27': true,
+    'BIL-OP-D0545C00CB946EE6': true,
+  };
+
+  /**
+   * Admin-only, narrowly scoped soft-archive for the 7 verified synthetic PROCESSED test bills.
+   * Preserves the physical row, bill_items, bill_payments, and audit trail; excludes from active lists via deletedAt.
+   */
+  function archiveSyntheticBill(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    if (!payload || !payload.id) throw new Error('Bill ID is required.');
+    var billId = String(payload.id);
+    if (!VERIFIED_SYNTHETIC_BILL_IDS[billId]) {
+      var allowErr = new Error('FORBIDDEN: Only the 7 verified synthetic test bills may be archived via this endpoint.');
+      allowErr.code = 'FORBIDDEN';
+      throw allowErr;
+    }
+
+    var runArchive = function () {
+      var bill = getBillRecord(billId);
+      if (!bill) throw new Error('Bill not found or already archived: ' + billId);
+
+      SheetRepoModule.validateExpectedUpdatedAt(payload.expectedUpdatedAt);
+
+      var activePayments = (SheetRepoModule.getAllRows('bill_payments') || []).filter(function (p) {
+        return String(p.billId) === billId && !p.deletedAt;
+      });
+      if (activePayments.length > 0) {
+        var depErr = new Error('DEPENDENCY_CONFLICT: Cannot archive bill "' + billId + '" while active payments exist.');
+        depErr.code = 'DEPENDENCY_CONFLICT';
+        throw depErr;
+      }
+
+      var now = new Date().toISOString();
+      var updated = SheetRepoModule.updateRow(BILLS_SHEET, billId, {
+        deletedAt: now,
+        updatedAt: now,
+      }, session.userId, {
+        requireOcc: true,
+        expectedUpdatedAt: payload.expectedUpdatedAt,
+      });
+
+      AuditModule.writeAuditLog('bills', billId, 'ARCHIVE_SYNTHETIC_TEST_BILL', JSON.stringify(bill), JSON.stringify(updated), session.userId);
+      return { success: true, id: billId, archived: true, deletedAt: now };
+    };
+
+    if (typeof SheetRepoModule !== 'undefined' && typeof SheetRepoModule.withScriptLock === 'function') {
+      return SheetRepoModule.withScriptLock('bill_archiveSynthetic:' + billId, runArchive);
+    }
+    return runArchive();
+  }
+
   /**
    * Atomically processes a bill allocating FY bill number <seq>/<FY>
    */
@@ -355,9 +649,12 @@ var BillingModule = (function () {
         throw new Error('Cannot process a bill without line items.');
       }
 
-      var totalAmount = 0;
-      items.forEach(function (it) { totalAmount += parseFloat(it.amount) || 0; });
-      if (totalAmount <= 0) {
+      var totalPaise = 0;
+      items.forEach(function (it) {
+        totalPaise = FinanceUtils.addPaise(totalPaise, FinanceUtils.parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+      });
+      var totalAmount = FinanceUtils.paiseToRupeesNumber(totalPaise);
+      if (totalPaise <= 0) {
         throw new Error('Cannot process a bill with total amount of zero.');
       }
 
@@ -433,62 +730,337 @@ var BillingModule = (function () {
   }
 
   /**
-   * Updates a processed bill (line items / remarks / billing date) preserving bill number
+   * Updates a processed bill (line items / remarks / billing date) preserving bill number.
+   * Pre-validates OCC and all line-item amounts before any write, and recalculates
+   * totalAmount, paidAmount, pendingAmount, outstandingAmount, and paymentStatus in integer paise.
    */
-  function updateProcessed(payload) {
+  function updateProcessed(payload, sagaOpts) {
+    sagaOpts = sagaOpts || {};
     if (!payload || !payload.id) throw new Error('Bill ID is required to update processed bill.');
 
-    var bill = getBillRecord(payload.id);
-    if (!bill) throw new Error('Bill not found.');
-    if (bill.status !== 'PROCESSED') throw new Error('Only PROCESSED bills can use updateProcessed.');
+    var hasJournal = typeof OperationJournalModule !== 'undefined' && Boolean(sagaOpts.operationId);
+    var opId = sagaOpts.operationId || '';
 
-    // Validate billing date FY consistency
-    var newDate = payload.billingDate || bill.billingDate;
-    var newFy = FinancialYearModule.getFinancialYear(newDate);
-    if (newFy !== bill.financialYear) {
-      throw new Error('Cannot change billing date to a different financial year (' + newFy + '). Original FY is ' + bill.financialYear);
+    var runUpdate = function () {
+      var existingJournal = hasJournal ? OperationJournalModule.getEntry(opId) : null;
+      if (existingJournal) {
+        if (existingJournal.status === 'RECONCILIATION_REQUIRED') {
+          var recErr = new Error('RECONCILIATION_REQUIRED: Operation ' + opId + ' requires manual reconciliation.');
+          recErr.code = 'RECONCILIATION_REQUIRED';
+          throw recErr;
+        }
+        if (existingJournal.status === 'COMPENSATED') {
+          var compErr = new Error('OPERATION_COMPENSATED: Operation ' + opId + ' was previously compensated.');
+          compErr.code = 'OPERATION_COMPENSATED';
+          throw compErr;
+        }
+        if (existingJournal.status === 'COMPLETED') {
+          return getBill(payload.id);
+        }
+      }
+
+      var bill = getBillRecord(payload.id);
+      if (!bill) throw new Error('Bill not found.');
+      if (bill.status !== 'PROCESSED') throw new Error('Only PROCESSED bills can use updateProcessed.');
+
+      var isResumingPastOcc = existingJournal &&
+        (existingJournal.currentStep === 'OLD_ITEMS_DELETED' ||
+         existingJournal.currentStep === 'NEW_ITEMS_INSERTED' ||
+         existingJournal.currentStep === 'HEADER_UPDATED');
+
+      // 1. Validate OCC strictly BEFORE any bill_items delete/insert writes
+      var expectedMs = SheetRepoModule.validateExpectedUpdatedAt(payload.expectedUpdatedAt);
+      if (!isResumingPastOcc) {
+        var currentUpdatedMs = bill.updatedAt ? new Date(bill.updatedAt).getTime() : NaN;
+        if (isNaN(currentUpdatedMs) || Math.abs(currentUpdatedMs - expectedMs) > 1000) {
+          var occErr = new Error('CONCURRENCY_CONFLICT: Bill "' + bill.id + '" was modified by another user. Please refresh and retry.');
+          occErr.code = 'CONCURRENCY_CONFLICT';
+          throw occErr;
+        }
+      }
+
+      // 2. Validate billing date FY consistency
+      var newDate = payload.billingDate || bill.billingDate;
+      var newFy = FinancialYearModule.getFinancialYear(newDate);
+      if (newFy !== bill.financialYear) {
+        throw new Error('Cannot change billing date to a different financial year (' + newFy + '). Original FY is ' + bill.financialYear);
+      }
+
+      // 3. Pre-validate all proposed line items strictly BEFORE deleting existing items
+      var validatedItems = null;
+      var newTotalPaise = FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false });
+      var idPrefix = opId ? ('BIT-' + opId + '-') : ('BIT-' + bill.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '-');
+      if (payload.items !== undefined) {
+        if (!Array.isArray(payload.items) || payload.items.length === 0) {
+          throw new Error('Processed bill must contain at least one valid line item.');
+        }
+        newTotalPaise = 0;
+        validatedItems = payload.items.map(function (item, index) {
+          if (!item || typeof item !== 'object') {
+            throw new Error('Invalid bill item at index ' + index + '.');
+          }
+          var amtPaise = FinanceUtils.parseToPaise(item.amount, { allowNegative: true, allowZero: true });
+          newTotalPaise = FinanceUtils.addPaise(newTotalPaise, amtPaise);
+          return {
+            id: idPrefix + (index + 1),
+            enquiryId: item.enquiryId || '',
+            description: item.description || 'Line Item',
+            amount: FinanceUtils.paiseToRupeesNumber(amtPaise),
+            sortOrder: index + 1,
+          };
+        });
+        if (newTotalPaise < 0) {
+          throw new Error('Bill total amount cannot be negative.');
+        }
+      }
+
+      var allItemsBefore = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || [];
+      var existingBillItems = allItemsBefore.filter(function (it) {
+        return it.billId === bill.id && !it.deletedAt;
+      });
+
+      // Reserve operation journal BEFORE any destructive write
+      if (hasJournal && !existingJournal) {
+        existingJournal = OperationJournalModule.reserveEntry({
+          operationId: opId,
+          operationType: 'bill.updateProcessed',
+          idempotencyKey: sagaOpts.idempotencyKey || '',
+          requestHash: sagaOpts.requestHash || '',
+          billId: bill.id,
+          expectedItemIds: validatedItems ? validatedItems.map(function (it) { return it.id; }) : [],
+          enquirySnapshots: {
+            beforeBill: Object.assign({}, bill),
+            beforeItems: existingBillItems.map(function (it) { return Object.assign({}, it); }),
+          },
+          ownerToken: sagaOpts.ownerToken || '',
+        });
+      }
+
+      var oldValue = JSON.stringify(bill);
+      var now = new Date().toISOString();
+
+      // 4. Replace bill items only after OCC, item validations, and journal reservation pass
+      if (validatedItems) {
+        if (!existingJournal || existingJournal.currentStep === 'JOURNAL_RESERVED') {
+          existingBillItems.forEach(function (it) {
+            if (String(it.id).indexOf(idPrefix) !== 0) {
+              SheetRepoModule.deleteRow(BILL_ITEMS_SHEET, it.id);
+            }
+          });
+          if (hasJournal) {
+            existingJournal = OperationJournalModule.advanceStep(opId, 'OLD_ITEMS_DELETED', 'IN_PROGRESS', 'Deleted ' + existingBillItems.length + ' old bill_items');
+          }
+        }
+
+        if (!existingJournal || existingJournal.currentStep === 'OLD_ITEMS_DELETED') {
+          var currentItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || [];
+          var existingIdsMap = {};
+          currentItems.forEach(function (it) {
+            if (!it.deletedAt && it.billId === bill.id) existingIdsMap[String(it.id)] = true;
+          });
+
+          validatedItems.forEach(function (vItem) {
+            if (!existingIdsMap[String(vItem.id)]) {
+              SheetRepoModule.insertRow(BILL_ITEMS_SHEET, {
+                id: vItem.id,
+                billId: bill.id,
+                enquiryId: vItem.enquiryId,
+                description: vItem.description,
+                amount: vItem.amount,
+                sortOrder: vItem.sortOrder,
+                createdAt: now,
+                updatedAt: now
+              });
+            }
+          });
+          if (hasJournal) {
+            existingJournal = OperationJournalModule.advanceStep(opId, 'NEW_ITEMS_INSERTED', 'IN_PROGRESS', 'Inserted ' + validatedItems.length + ' replacement bill_items');
+          }
+        }
+
+        bill.totalAmount = FinanceUtils.paiseToRupeesNumber(newTotalPaise);
+      }
+
+      // 5. Recompute authoritative paidAmount, pendingAmount, and paymentStatus in integer paise
+      var allPayments = SheetRepoModule.getAllRows('bill_payments') || [];
+      var billPayments = allPayments.filter(function (p) {
+        return String(p.billId) === String(bill.id) && !p.deletedAt;
+      });
+      var totalPaidPaise = billPayments.reduce(function (sum, p) {
+        return FinanceUtils.addPaise(sum, FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false }));
+      }, 0);
+      var pendingPaise = Math.max(0, FinanceUtils.subPaise(newTotalPaise, totalPaidPaise));
+      var paymentStatus = 'UNPAID';
+      if (totalPaidPaise >= newTotalPaise && newTotalPaise > 0) {
+        paymentStatus = 'PAID';
+      } else if (totalPaidPaise > 0) {
+        paymentStatus = 'PARTIAL';
+      }
+
+      bill.paidAmount = FinanceUtils.paiseToRupeesNumber(totalPaidPaise);
+      bill.pendingAmount = FinanceUtils.paiseToRupeesNumber(pendingPaise);
+      if (Object.prototype.hasOwnProperty.call(bill, 'outstandingAmount')) {
+        bill.outstandingAmount = bill.pendingAmount;
+      }
+      bill.paymentStatus = paymentStatus;
+      if (payload.remarks !== undefined) bill.remarks = payload.remarks;
+      bill.billingDate = newDate;
+      bill.updatedAt = now;
+
+      if (!existingJournal || existingJournal.currentStep !== 'HEADER_UPDATED') {
+        SheetRepoModule.updateRow(BILLS_SHEET, bill.id, bill, undefined, {
+          requireOcc: !isResumingPastOcc,
+          expectedUpdatedAt: payload.expectedUpdatedAt,
+        });
+
+        // Verify authoritative bill header and item totals before marking HEADER_UPDATED
+        var verifiedBill = getBillRecord(bill.id);
+        var verifiedItems = (SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || []).filter(function (it) {
+          return it.billId === bill.id && !it.deletedAt;
+        });
+        var verifiedItemsPaise = verifiedItems.reduce(function (sum, it) {
+          return FinanceUtils.addPaise(sum, FinanceUtils.parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+        }, 0);
+        var verifiedHeaderPaise = verifiedBill ? FinanceUtils.parseOptionalStoredToPaise(verifiedBill.totalAmount, { allowNegative: false }) : -1;
+        if (!verifiedBill || verifiedHeaderPaise !== newTotalPaise || (validatedItems && verifiedItemsPaise !== newTotalPaise)) {
+          if (hasJournal) {
+            OperationJournalModule.markReconciliationRequired(opId, 'Header/items total verification failed after header update');
+          }
+          var verErr = new Error('RECONCILIATION_REQUIRED: Processed bill total verification failed.');
+          verErr.code = 'RECONCILIATION_REQUIRED';
+          throw verErr;
+        }
+        if (hasJournal) {
+          existingJournal = OperationJournalModule.advanceStep(opId, 'HEADER_UPDATED', 'IN_PROGRESS', 'Bills header updated and verified');
+        }
+      }
+
+      try {
+        AuditModule.writeAuditLog('bills', bill.id, 'UPDATE_PROCESSED_BILL', oldValue, JSON.stringify(bill));
+      } catch (auditErr) {
+        if (hasJournal) {
+          OperationJournalModule.markReconciliationRequired(opId, 'Audit log write failed after header update: ' + (auditErr && auditErr.message ? auditErr.message : ''));
+        }
+        throw auditErr;
+      }
+
+      if (hasJournal) {
+        OperationJournalModule.markCompleted(opId, 'Processed bill update and audit verified');
+      }
+
+      return getBill(bill.id);
+    };
+
+    if (typeof SheetRepoModule !== 'undefined' && typeof SheetRepoModule.withScriptLock === 'function') {
+      return SheetRepoModule.withScriptLock('bill_updateProcessed:' + payload.id, runUpdate);
+    }
+    return runUpdate();
+  }
+
+  function recoverUpdateProcessed(operationId) {
+    if (typeof OperationJournalModule === 'undefined' || !operationId) {
+      return { recovered: false, reason: 'Operation journal unavailable' };
+    }
+    var entry = OperationJournalModule.getEntry(operationId);
+    if (!entry) return { recovered: false, reason: 'No journal entry found' };
+    if (entry.status === 'COMPLETED' || entry.status === 'COMPENSATED') {
+      return { recovered: true, status: entry.status, billId: entry.billId };
     }
 
-    var oldValue = JSON.stringify(bill);
-    var now = new Date().toISOString();
+    var runRecover = function () {
+      var freshEntry = OperationJournalModule.getEntry(operationId);
+      if (!freshEntry) return { recovered: false, reason: 'No journal entry found' };
+      if (freshEntry.status === 'COMPLETED' || freshEntry.status === 'COMPENSATED') {
+        return { recovered: true, status: freshEntry.status, billId: freshEntry.billId };
+      }
 
-    // Update items if provided
-    if (payload.items && Array.isArray(payload.items)) {
-      // Remove old items
-      var allItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET);
+      var snap = {};
+      try { snap = JSON.parse(freshEntry.enquirySnapshotsJson || '{}'); } catch (e) {}
+      var beforeBill = snap.beforeBill || null;
+      var beforeItems = Array.isArray(snap.beforeItems) ? snap.beforeItems : [];
+      var currentBill = getBillRecord(freshEntry.billId);
+
+      if (!currentBill || !beforeBill) {
+        OperationJournalModule.markReconciliationRequired(operationId, 'Missing bill or before-snapshot during recovery');
+        return { recovered: false, reconciliationRequired: true };
+      }
+
+      if (freshEntry.currentStep === 'HEADER_UPDATED') {
+        var hdrItems = (SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || []).filter(function (it) {
+          return it.billId === currentBill.id && !it.deletedAt;
+        });
+        var hdrItemsPaise = hdrItems.reduce(function (sum, it) {
+          return FinanceUtils.addPaise(sum, FinanceUtils.parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+        }, 0);
+        var hdrTotalPaise = FinanceUtils.parseOptionalStoredToPaise(currentBill.totalAmount, { allowNegative: false });
+        if (hdrItemsPaise === hdrTotalPaise) {
+          AuditModule.writeAuditLog('bills', currentBill.id, 'UPDATE_PROCESSED_BILL_RECOVERED', JSON.stringify(beforeBill), JSON.stringify(currentBill));
+          OperationJournalModule.markCompleted(operationId, 'Completed audit and finalized HEADER_UPDATED operation');
+          return { recovered: true, status: 'COMPLETED', billId: currentBill.id };
+        }
+        OperationJournalModule.markReconciliationRequired(operationId, 'Header/items mismatch on HEADER_UPDATED recovery');
+        return { recovered: false, reconciliationRequired: true };
+      }
+
+      // Check ownership: if bill.updatedAt changed externally, do NOT blindly compensate
+      if (String(currentBill.updatedAt) !== String(beforeBill.updatedAt)) {
+        OperationJournalModule.markReconciliationRequired(operationId, 'Bill modified by another operation during recovery');
+        return { recovered: false, reconciliationRequired: true };
+      }
+
+      // Safe compensation for JOURNAL_RESERVED / OLD_ITEMS_DELETED / NEW_ITEMS_INSERTED:
+      // 1. Delete partial replacement items owned by this operation
+      var idPrefix = 'BIT-' + operationId + '-';
+      var allItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || [];
       allItems.forEach(function (it) {
-        if (it.billId === bill.id) {
+        if (it.billId === currentBill.id && !it.deletedAt && String(it.id).indexOf(idPrefix) === 0) {
           SheetRepoModule.deleteRow(BILL_ITEMS_SHEET, it.id);
         }
       });
 
-      var newTotal = 0;
-      payload.items.forEach(function (item, index) {
-        var amt = parseFloat(item.amount) || 0;
-        newTotal += amt;
-        SheetRepoModule.insertRow(BILL_ITEMS_SHEET, {
-          id: 'BIT-' + Date.now() + '-' + index,
-          billId: bill.id,
-          enquiryId: item.enquiryId || '',
-          description: item.description || 'Line Item',
-          amount: amt,
-          sortOrder: index + 1,
-          createdAt: now,
-          updatedAt: now
-        });
+      // 2. Restore missing beforeItems
+      var afterDelItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || [];
+      var activeIds = {};
+      afterDelItems.forEach(function (it) {
+        if (!it.deletedAt) activeIds[String(it.id)] = true;
+      });
+      var now = new Date().toISOString();
+      beforeItems.forEach(function (orig) {
+        if (!activeIds[String(orig.id)]) {
+          SheetRepoModule.insertRow(BILL_ITEMS_SHEET, {
+            id: orig.id,
+            billId: currentBill.id,
+            enquiryId: orig.enquiryId || '',
+            description: orig.description || 'Line Item',
+            amount: orig.amount,
+            sortOrder: orig.sortOrder || 1,
+            createdAt: orig.createdAt || now,
+            updatedAt: now
+          });
+        }
       });
 
-      bill.totalAmount = newTotal;
+      // 3. Verify restored items match beforeBill.totalAmount
+      var restoredItems = (SheetRepoModule.getAllRows(BILL_ITEMS_SHEET) || []).filter(function (it) {
+        return it.billId === currentBill.id && !it.deletedAt;
+      });
+      var restoredPaise = restoredItems.reduce(function (sum, it) {
+        return FinanceUtils.addPaise(sum, FinanceUtils.parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+      }, 0);
+      var origTotalPaise = FinanceUtils.parseOptionalStoredToPaise(beforeBill.totalAmount, { allowNegative: false });
+      if (restoredPaise !== origTotalPaise) {
+        OperationJournalModule.markReconciliationRequired(operationId, 'Restored items sum mismatch during compensation');
+        return { recovered: false, reconciliationRequired: true };
+      }
+
+      OperationJournalModule.markCompensated(operationId, 'Restored original bill_items after interrupted updateProcessed');
+      return { recovered: true, status: 'COMPENSATED', billId: currentBill.id };
+    };
+
+    if (typeof SheetRepoModule !== 'undefined' && typeof SheetRepoModule.withScriptLock === 'function') {
+      return SheetRepoModule.withScriptLock('bill_updateProcessed:' + entry.billId, runRecover);
     }
-
-    if (payload.remarks !== undefined) bill.remarks = payload.remarks;
-    bill.billingDate = newDate;
-    bill.updatedAt = now;
-
-    SheetRepoModule.updateRow(BILLS_SHEET, bill.id, bill);
-    AuditModule.writeAuditLog('bills', bill.id, 'UPDATE_PROCESSED_BILL', oldValue, JSON.stringify(bill));
-
-    return getBill(bill.id);
+    return runRecover();
   }
 
   /**
@@ -534,10 +1106,20 @@ var BillingModule = (function () {
       companyName: companyName,
       clientId: bill.clientId || '',
       clientName: clientName,
-      totalAmount: parseFloat(bill.totalAmount) || 0,
-      paidAmount: parseFloat(bill.paidAmount) || 0,
-      pendingAmount: bill.pendingAmount !== undefined && bill.pendingAmount !== '' ? parseFloat(bill.pendingAmount) : (parseFloat(bill.totalAmount || 0) - (parseFloat(bill.paidAmount) || 0)),
-      paymentStatus: bill.paymentStatus || (parseFloat(bill.paidAmount) >= parseFloat(bill.totalAmount) && parseFloat(bill.totalAmount) > 0 ? 'PAID' : (parseFloat(bill.paidAmount) > 0 ? 'PARTIAL' : 'UNPAID')),
+      totalAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false })),
+      paidAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false })),
+      pendingAmount: bill.pendingAmount !== undefined && bill.pendingAmount !== ''
+        ? FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.pendingAmount, { allowNegative: false }))
+        : FinanceUtils.paiseToRupeesNumber(Math.max(0, FinanceUtils.subPaise(
+            FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }),
+            FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false })
+          ))),
+      paymentStatus: bill.paymentStatus || (
+        FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false }) >= FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }) &&
+        FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }) > 0
+          ? 'PAID'
+          : (FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
+      ),
       remarks: bill.remarks || '',
       processedAt: bill.processedAt || '',
       createdAt: bill.createdAt || '',
@@ -612,9 +1194,12 @@ var BillingModule = (function () {
       return timeB - timeA;
     });
 
-    // Aggregate totals
-    var grandTotal = 0;
-    bills.forEach(function (b) { grandTotal += parseFloat(b.totalAmount) || 0; });
+    // Aggregate totals in integer paise
+    var grandTotalPaise = 0;
+    bills.forEach(function (b) {
+      grandTotalPaise = FinanceUtils.addPaise(grandTotalPaise, FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }));
+    });
+    var grandTotal = FinanceUtils.paiseToRupeesNumber(grandTotalPaise);
 
     // Pagination
     var page = parseInt(params.page, 10) || 1;
@@ -635,10 +1220,20 @@ var BillingModule = (function () {
         companyName: companyMap[b.companyId] || b.companyId || '',
         clientId: b.clientId || '',
         clientName: clientMap[b.clientId] || b.clientId || '',
-        totalAmount: parseFloat(b.totalAmount) || 0,
-        paidAmount: parseFloat(b.paidAmount) || 0,
-        pendingAmount: b.pendingAmount !== undefined && b.pendingAmount !== '' ? parseFloat(b.pendingAmount) : (parseFloat(b.totalAmount || 0) - (parseFloat(b.paidAmount) || 0)),
-        paymentStatus: b.paymentStatus || (parseFloat(b.paidAmount) >= parseFloat(b.totalAmount) && parseFloat(b.totalAmount) > 0 ? 'PAID' : (parseFloat(b.paidAmount) > 0 ? 'PARTIAL' : 'UNPAID')),
+        totalAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false })),
+        paidAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false })),
+        pendingAmount: b.pendingAmount !== undefined && b.pendingAmount !== ''
+          ? FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.pendingAmount, { allowNegative: false }))
+          : FinanceUtils.paiseToRupeesNumber(Math.max(0, FinanceUtils.subPaise(
+              FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }),
+              FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false })
+            ))),
+        paymentStatus: b.paymentStatus || (
+          FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false }) >= FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }) &&
+          FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }) > 0
+            ? 'PAID'
+            : (FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
+        ),
         remarks: b.remarks || '',
         processedAt: b.processedAt || '',
         createdAt: b.createdAt || ''
@@ -660,9 +1255,12 @@ var BillingModule = (function () {
   return {
     listPending: listPending,
     createBill: createBill,
+    compensateBillSaga: compensateBillSaga,
     deleteDraft: deleteDraft,
+    archiveSyntheticBill: archiveSyntheticBill,
     processBill: processBill,
     updateProcessed: updateProcessed,
+    recoverUpdateProcessed: recoverUpdateProcessed,
     getBill: getBill,
     listBills: listBills
   };

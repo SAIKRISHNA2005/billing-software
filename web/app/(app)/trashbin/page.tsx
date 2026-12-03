@@ -108,45 +108,41 @@ export default function TrashbinPage() {
     const prevItems = [...items];
     const prevCounts = { ...counts };
 
-    // Optimistic removal: instantly disappears from table and badges decrement
-    setItems((prev) => prev.filter((i) => i.id !== item.id));
-    setCounts((prev) => {
-      const catKeyMap: Record<string, keyof typeof prev> = {
-        'vehicle': 'vehicle',
-        'general-expense': 'generalExpense',
-        'loading-expense': 'loadingExpense',
-        'daily-report': 'dailyReport',
-        'billing': 'billing',
-        'vendor': 'vendor',
-        'driver': 'driver',
-        'container': 'container',
-      };
-      const key = catKeyMap[item.category];
-      return {
-        ...prev,
-        total: Math.max(0, prev.total - 1),
-        ...(key ? { [key]: Math.max(0, (prev[key] || 1) - 1) } : {}),
-      };
-    });
-
     try {
       const res = await axios.post('/api/trashbin/restore', {
         category: item.category,
         id: item.id,
       });
       if (res.data?.success) {
+        setItems((prev) => prev.filter((i) => i.id !== item.id));
+        setCounts((prev) => {
+          const catKeyMap: Record<string, keyof typeof prev> = {
+            'vehicle': 'vehicle',
+            'general-expense': 'generalExpense',
+            'loading-expense': 'loadingExpense',
+            'daily-report': 'dailyReport',
+            'billing': 'billing',
+            'vendor': 'vendor',
+            'driver': 'driver',
+            'container': 'container',
+          };
+          const key = catKeyMap[item.category];
+          return {
+            ...prev,
+            total: Math.max(0, prev.total - 1),
+            ...(key ? { [key]: Math.max(0, (prev[key] || 1) - 1) } : {}),
+          };
+        });
         message.success({
           content: res.data.message || `Successfully restored ${item.title} back to active page & master Excel!`,
           duration: 4,
         });
       } else {
-        // Rollback on failure
         setItems(prevItems);
         setCounts(prevCounts);
         message.error(res.data?.message || 'Failed to restore record');
       }
     } catch (err: any) {
-      // Rollback on network/server error
       setItems(prevItems);
       setCounts(prevCounts);
       message.error(err.response?.data?.message || 'Error during restoration');

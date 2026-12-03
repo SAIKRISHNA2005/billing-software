@@ -61,9 +61,21 @@ export default function EditEnquiryPage({ params }: PageProps) {
   }, [id]);
 
   const handleSubmit = async (values: Record<string, any>) => {
+    const expectedUpdatedAt = initialData?.updatedAt;
+    if (!expectedUpdatedAt) {
+      message.warning('Enquiry version is unavailable. Refreshing latest record...');
+      const fresh = await apiClient.get<any>(`/enquiries/${id}`);
+      if (fresh.data?.success && fresh.data?.data) {
+        setInitialData(fresh.data.data.enquiry || fresh.data.data);
+      }
+      return;
+    }
     setSubmitting(true);
     try {
-      const res = await apiClient.put<any>(`/enquiries/${id}`, values);
+      const res = await apiClient.put<any>(`/enquiries/${id}`, {
+        ...values,
+        expectedUpdatedAt,
+      });
       if (res.data.success) {
         message.success('Enquiry updated successfully');
         router.push(`/enquiries/${id}`);
@@ -71,6 +83,19 @@ export default function EditEnquiryPage({ params }: PageProps) {
         message.error(res.data.message || 'Failed to update enquiry');
       }
     } catch (err: any) {
+      if (err.response?.status === 409) {
+        message.error('Conflict detected: Enquiry was modified externally or by another user. Latest data loaded.');
+        const latest = err.response?.data?.data?.latestRecord;
+        if (latest) {
+          setInitialData(latest);
+        } else {
+          const fresh = await apiClient.get<any>(`/enquiries/${id}`);
+          if (fresh.data?.success && fresh.data?.data) {
+            setInitialData(fresh.data.data.enquiry || fresh.data.data);
+          }
+        }
+        return;
+      }
       const msg = err.response?.data?.message || err.message || 'Failed to update enquiry';
       message.error(msg);
     } finally {

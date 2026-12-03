@@ -146,8 +146,20 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
       queryClient.invalidateQueries({ queryKey: ['master', entity] });
     },
     onError: (err: unknown) => {
+      const errObj = err as { response?: { status?: number; data?: { message?: string; data?: { latestRecord?: T } } } };
+      if (errObj?.response?.status === 409) {
+        message.error('Conflict detected: Record was modified externally or by another user. Latest data loaded.');
+        invalidateMasterCache(entity as any);
+        queryClient.invalidateQueries({ queryKey: ['master', entity] });
+        const latest = errObj?.response?.data?.data?.latestRecord;
+        if (latest) {
+          setEditingRecord(latest);
+          form.setFieldsValue(latest as any);
+        }
+        return;
+      }
       const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        errObj?.response?.data?.message ||
         (err instanceof Error ? err.message : `Failed to update ${entitySingular}`);
       message.error(msg);
     },
@@ -212,7 +224,16 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
     try {
       const values = await form.validateFields();
       if (editingRecord) {
-        updateMutation.mutate({ id: editingRecord.id, payload: values });
+        const expectedUpdatedAt = (editingRecord as Record<string, unknown>).updatedAt;
+        if (!expectedUpdatedAt) {
+          message.warning('Record version is unavailable. Refreshing latest records...');
+          queryClient.invalidateQueries({ queryKey: ['master', entity] });
+          return;
+        }
+        updateMutation.mutate({
+          id: editingRecord.id,
+          payload: { ...values, expectedUpdatedAt },
+        });
       } else {
         createMutation.mutate(values);
       }

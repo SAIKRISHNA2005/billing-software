@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 const CreateGeneralExpenseSchema = z.object({
@@ -17,6 +17,7 @@ const CreateGeneralExpenseSchema = z.object({
   ]),
   amount: z.number().positive('Amount must be greater than 0'),
   description: z.string().optional(),
+  idempotencyKey: z.string().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -73,8 +74,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await callAppsScript('generalExpense.create', parseResult.data, sessionToken);
-    return NextResponse.json(result, { status: result.success ? 201 : 400 });
+    const idempotencyKey = parseResult.data.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
+    const result = await callAppsScript('generalExpense.create', { ...parseResult.data, idempotencyKey }, sessionToken);
+    return NextResponse.json(result, { status: result.success ? 201 : getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to create general expense';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

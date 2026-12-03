@@ -3,13 +3,42 @@
  * Phase 2 - Project Scaffolding & Health Check
  */
 
+function runIdempotentAction(action, payload, sessionToken, targetSheet, isMultiStep, handlerFn, opts) {
+  const session = SessionModule.requireSession(sessionToken);
+  const rawKey = payload && payload.idempotencyKey;
+  const cleanPayload = Object.assign({}, payload || {});
+  delete cleanPayload.idempotencyKey;
+  delete cleanPayload._preparedId;
+  const extraOpts = opts || {};
+
+  return IdempotencyModule.executeWithIdempotency({
+    action: action,
+    actorId: session.userId,
+    idempotencyKey: rawKey,
+    payload: cleanPayload,
+    targetSheet: targetSheet,
+    isMultiStep: isMultiStep,
+    deriveTargetId: extraOpts.deriveTargetId,
+    verifyTargetFn: extraOpts.verifyTargetFn,
+    checkAmbiguousPartialFn: extraOpts.checkAmbiguousPartialFn,
+    isRetryableFailureFn: extraOpts.isRetryableFailureFn,
+    executeFn: function (operationId, targetRecordId, execCtx) {
+      const execPayload = Object.assign({}, cleanPayload);
+      if (targetRecordId) execPayload._preparedId = targetRecordId;
+      return handlerFn(execPayload, operationId, execCtx);
+    },
+  });
+}
+
 // Action Handler Registry
 const ACTION_HANDLERS = {
   health: handleHealthCheck,
-  setup: function() {
+  setup: function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
     return createAllSheets();
   },
-  seedDev: function() {
+  seedDev: function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
     return seedDevData();
   },
   runTests: function() {
@@ -75,7 +104,7 @@ const ACTION_HANDLERS = {
   'vehicles.create': function(payload, sessionToken) { return MasterDataModule.create('vehicles', payload, sessionToken); },
   'vehicles.update': function(payload, sessionToken) { return MasterDataModule.update('vehicles', payload.id, payload.patch || payload, sessionToken); },
   'vehicles.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('vehicles', payload.id, sessionToken); },
-  'vehicles.delete': function(payload, sessionToken) { return MasterDataModule.deactivate('vehicles', payload.id, sessionToken); },
+  'vehicles.delete': function(payload, sessionToken) { return MasterDataModule.deleteVehicle(payload.id, sessionToken); },
   'vehicles.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vehicles', payload.id, sessionToken); },
   'vehicles.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('vehicles', payload, sessionToken); },
   'vehicles.alerts': function(payload, sessionToken) { return MasterDataModule.getVehicleExpiryAlerts(); },
@@ -100,7 +129,42 @@ const ACTION_HANDLERS = {
 
 
   // Enquiry Module Actions
-  'enquiry.create': function(payload, sessionToken) { return EnquiryModule.create(payload, sessionToken); },
+  'enquiry.create': function(payload, sessionToken) {
+    return runIdempotentAction('enquiry.create', payload, sessionToken, 'enquiries', true, function(clean) {
+      return EnquiryModule.create(clean, sessionToken);
+    }, {
+      deriveTargetId: function(opId) { return 'ENQ-' + opId; },
+      checkAmbiguousPartialFn: function(enqId) {
+        var hasMov = SheetRepo.getAllRows('movements', true).some(function(m) { return m.enquiryId === enqId; });
+        var hasStg = SheetRepo.getAllRows('stage_history', true).some(function(s) { return s.enquiryId === enqId; });
+        var hasExp = SheetRepo.getAllRows('loading_expenses', true).some(function(e) { return e.enquiryId === enqId; });
+        return hasMov || hasStg || hasExp;
+      },
+      verifyTargetFn: function(enq, params) {
+        var mov = SheetRepo.getAllRows('movements', true).find(function(m) { return m.enquiryId === enq.id; });
+        var stg = SheetRepo.getAllRows('stage_history', true).find(function(s) { return s.enquiryId === enq.id; });
+        if (!mov || !stg) return { state: 'AMBIGUOUS' };
+        var p = params.payload || {};
+        var exps = SheetRepo.getAllRows('loading_expenses', true).filter(function(e) {
+          return e.enquiryId === enq.id && e.source === 'ENQUIRY';
+        });
+        if ((parseFloat(p.dieselAmount) || 0) > 0 && !exps.some(function(e) { return e.category === 'Diesel'; })) {
+          return { state: 'AMBIGUOUS' };
+        }
+        if ((parseFloat(p.haltingAmount) || 0) > 0 && !exps.some(function(e) { return e.category === 'Halting'; })) {
+          return { state: 'AMBIGUOUS' };
+        }
+        return {
+          state: 'VALID',
+          response: {
+            enquiry: enq,
+            movement: mov,
+            vendorFinance: typeof VendorFinance !== 'undefined' ? VendorFinance.computeVendorPayable(enq) : undefined,
+          },
+        };
+      },
+    });
+  },
   'enquiry.list': function(payload, sessionToken) { return EnquiryModule.list(payload, sessionToken); },
   'enquiries.bootstrap': function(payload, sessionToken) {
     return {
@@ -112,7 +176,7 @@ const ACTION_HANDLERS = {
   },
   'enquiry.get': function(payload, sessionToken) { return EnquiryModule.get(payload.id, sessionToken); },
   'enquiry.update': function(payload, sessionToken) { return EnquiryModule.update(payload.id, payload.patch || payload, sessionToken); },
-  'enquiry.delete': function(payload, sessionToken) { return EnquiryModule.delete(payload.id, sessionToken); },
+  'enquiry.delete': function(payload, sessionToken) { return EnquiryModule.delete(payload.id, sessionToken, { expectedUpdatedAt: payload.expectedUpdatedAt }); },
   'enquiry.updateMovement': function(payload, sessionToken) { return EnquiryModule.updateMovement(payload.id || payload.enquiryId, payload.movement || payload, sessionToken); },
   'enquiry.moveStage': function(payload, sessionToken) { return EnquiryModule.moveStage(payload.id || payload.enquiryId, payload.toStage, payload.remarks, sessionToken); },
   'enquiry.getNextNumbers': function(payload, sessionToken) { return EnquiryModule.getNextNumbers(sessionToken); },
@@ -125,35 +189,74 @@ const ACTION_HANDLERS = {
   // Expenses Module Actions (Phase 9)
   'loadingExpense.list': function(payload, sessionToken) { return ExpensesModule.listLoading(payload, sessionToken); },
   'loadingExpense.get': function(payload, sessionToken) { return ExpensesModule.getLoading(payload.id, sessionToken); },
-  'loadingExpense.create': function(payload, sessionToken) { return ExpensesModule.createLoading(payload, sessionToken); },
+  'loadingExpense.create': function(payload, sessionToken) {
+    return runIdempotentAction('loadingExpense.create', payload, sessionToken, 'loading_expenses', false, function(clean) {
+      return ExpensesModule.createLoading(clean, sessionToken);
+    }, { deriveTargetId: function(opId) { return 'LEXP-' + opId; } });
+  },
   'loadingExpense.update': function(payload, sessionToken) { return ExpensesModule.updateLoading(payload.id, payload.patch || payload, sessionToken); },
   'loadingExpense.delete': function(payload, sessionToken) { return ExpensesModule.deleteLoading(payload.id, sessionToken); },
 
   'generalExpense.list': function(payload, sessionToken) { return ExpensesModule.listGeneral(payload, sessionToken); },
   'generalExpense.get': function(payload, sessionToken) { return ExpensesModule.getGeneral(payload.id, sessionToken); },
-  'generalExpense.create': function(payload, sessionToken) { return ExpensesModule.createGeneral(payload, sessionToken); },
+  'generalExpense.create': function(payload, sessionToken) {
+    return runIdempotentAction('generalExpense.create', payload, sessionToken, 'general_expenses', false, function(clean) {
+      return ExpensesModule.createGeneral(clean, sessionToken);
+    }, { deriveTargetId: function(opId) { return 'GEXP-' + opId; } });
+  },
   'generalExpense.update': function(payload, sessionToken) { return ExpensesModule.updateGeneral(payload.id, payload.patch || payload, sessionToken); },
   'generalExpense.delete': function(payload, sessionToken) { return ExpensesModule.deleteGeneral(payload.id, sessionToken); },
 
   // Vendor Management Actions (Phase 10)
   'vendorPayment.list': function(payload, sessionToken) { return VendorModule.listPayments(payload, sessionToken); },
   'vendorPayment.get': function(payload, sessionToken) { return VendorModule.getPayment(payload.id, sessionToken); },
-  'vendorPayment.create': function(payload, sessionToken) { return VendorModule.createPayment(payload, sessionToken); },
+  'vendorPayment.create': function(payload, sessionToken) {
+    return runIdempotentAction('vendorPayment.create', payload, sessionToken, 'vendor_payments', false, function(clean) {
+      return VendorModule.createPayment(clean, sessionToken);
+    }, { deriveTargetId: function(opId) { return 'VPAY-' + opId; } });
+  },
   'vendorPayment.update': function(payload, sessionToken) { return VendorModule.updatePayment(payload.id, payload.patch || payload, sessionToken); },
   'vendorPayment.delete': function(payload, sessionToken) { return VendorModule.deletePayment(payload.id, sessionToken); },
   'vendor.trips': function(payload, sessionToken) { return VendorModule.getVendorTrips(payload.vendorId || payload.id, sessionToken); },
   'vendor.report': function(payload, sessionToken) { return VendorModule.getVendorReport(payload, sessionToken); },
 
   // Settings & System Audit Actions (Phase 11)
-  'settings.get': function(payload, sessionToken) { return SettingsModule.getSettings(); },
-  'settings.update': function(payload, sessionToken) { return SettingsModule.updateSettings(payload); },
-  'settings.uploadSeal': function(payload, sessionToken) { return SettingsModule.uploadSeal(payload); },
-  'settings.removeSeal': function(payload, sessionToken) { return SettingsModule.removeSeal(); },
-  'settings.uploadSignature': function(payload, sessionToken) { return SettingsModule.uploadSignature(payload); },
-  'settings.removeSignature': function(payload, sessionToken) { return SettingsModule.removeSignature(); },
-  'settings.previewNextBillNumber': function(payload, sessionToken) { return SettingsModule.previewNextBillNumber(payload.dateStr); },
-  'audit.list': function(payload, sessionToken) { return SettingsModule.listAuditLogs(payload); },
-  'audit.ensureLocations': function(payload, sessionToken) { return AuditModule.ensureAuditLocations(); },
+  'settings.get': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return SettingsModule.getSettings();
+  },
+  'settings.update': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.updateSettings(payload);
+  },
+  'settings.uploadSeal': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.uploadSeal(payload);
+  },
+  'settings.removeSeal': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.removeSeal();
+  },
+  'settings.uploadSignature': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.uploadSignature(payload);
+  },
+  'settings.removeSignature': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.removeSignature();
+  },
+  'settings.previewNextBillNumber': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return SettingsModule.previewNextBillNumber(payload.dateStr);
+  },
+  'audit.list': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SettingsModule.listAuditLogs(payload);
+  },
+  'audit.ensureLocations': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return AuditModule.ensureAuditLocations();
+  },
 
   // Document Management Actions (Strictly Vehicle Documents)
   'documents.upload': function(payload, sessionToken) { return DocumentServiceModule.uploadVehicleDocuments(payload, sessionToken); },
@@ -167,7 +270,7 @@ const ACTION_HANDLERS = {
   'documents.sync': function(payload, sessionToken) { return DocumentServiceModule.syncPendingDocuments(sessionToken); },
 
   // Dashboard Module Actions (Phase 18)
-  'dashboard.summary': function(payload, sessionToken) { return DashboardModule.getDashboardSummary(); },
+  'dashboard.summary': function(payload, sessionToken) { return DashboardModule.getDashboardSummary(payload); },
 
   // Trashbin Actions
   'trashbin.list': function(payload, sessionToken) { return TrashbinModule.listTrash(payload, sessionToken); },
@@ -201,10 +304,105 @@ const ACTION_HANDLERS = {
       clients: MasterDataModule.lookup('clients', { limit: 100 }, sessionToken),
     };
   },
-  'bill.create': function(payload, sessionToken) { return BillingModule.createBill(payload); },
-  'bill.deleteDraft': function(payload, sessionToken) { return BillingModule.deleteDraft(payload.id); },
-  'bill.process': function(payload, sessionToken) { return BillingModule.processBill(payload); },
-  'bill.updateProcessed': function(payload, sessionToken) { return BillingModule.updateProcessed(payload); },
+  'bill.create': function(payload, sessionToken) {
+    return runIdempotentAction('bill.create', payload, sessionToken, 'bills', true, function(clean, operationId, execCtx) {
+      return BillingModule.createBill(clean, {
+        operationId: operationId,
+        idempotencyKey: execCtx && execCtx.scopedKey,
+        requestHash: execCtx && execCtx.requestHash,
+        ownerToken: execCtx && execCtx.ownerToken,
+      });
+    }, {
+      deriveTargetId: function(opId) { return 'BIL-' + opId; },
+      checkAmbiguousPartialFn: function(billId, opId) {
+        if (typeof OperationJournalModule !== 'undefined') {
+          var jEntry = OperationJournalModule.getEntry(opId);
+          if (jEntry && (jEntry.status === 'RESERVED' || jEntry.status === 'IN_PROGRESS')) {
+            return false; // Resumable by saga
+          }
+          if (jEntry && (jEntry.status === 'RECONCILIATION_REQUIRED' || jEntry.status === 'COMPENSATED')) {
+            return true;
+          }
+        }
+        return SheetRepo.getAllRows('bill_items', true).some(function(it) { return it.billId === billId; });
+      },
+      verifyTargetFn: function(bill, params) {
+        var items = SheetRepo.getAllRows('bill_items', true).filter(function(it) { return it.billId === bill.id; });
+        var p = params.payload || {};
+        var isComplete = items && items.length > 0 &&
+          (!Array.isArray(p.items) || p.items.length === 0 || items.length === p.items.length) &&
+          Math.abs(items.reduce(function(acc, it) { return acc + (parseFloat(it.amount) || 0); }, 0) - (parseFloat(bill.totalAmount) || 0)) <= 0.05;
+        if (isComplete && Array.isArray(p.enquiryIds) && p.enquiryIds.length > 0) {
+          var enquiries = SheetRepo.getAllRows('enquiries', true);
+          isComplete = p.enquiryIds.every(function(eid) {
+            var e = enquiries.find(function(row) { return row.id === eid; });
+            return e && e.billId === bill.id && e.stage === 'BILLING';
+          });
+        }
+        if (isComplete) {
+          return {
+            state: 'VALID',
+            response: typeof BillingModule !== 'undefined' && BillingModule.getBill ? BillingModule.getBill(bill.id) : bill,
+          };
+        }
+        if (typeof OperationJournalModule !== 'undefined' && params.operationId) {
+          var jEntry = OperationJournalModule.getEntry(params.operationId);
+          if (jEntry && (jEntry.status === 'RESERVED' || jEntry.status === 'IN_PROGRESS')) {
+            return { state: 'NOT_APPLIED' }; // Safely resume incomplete saga
+          }
+        }
+        return { state: 'AMBIGUOUS' };
+      },
+    });
+  },
+  'bill.deleteDraft': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return BillingModule.deleteDraft(payload.id);
+  },
+  'bill.archiveSynthetic': function(payload, sessionToken) {
+    return BillingModule.archiveSyntheticBill(payload, sessionToken);
+  },
+  'bill.process': function(payload, sessionToken) {
+    return runIdempotentAction('bill.process', payload, sessionToken, 'bills', true, function(clean) {
+      return BillingModule.processBill(clean);
+    }, {
+      deriveTargetId: function(_opId, clean) { return clean && clean.id ? String(clean.id) : null; },
+    });
+  },
+  'bill.updateProcessed': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'operator');
+    return runIdempotentAction('bill.updateProcessed', payload, sessionToken, 'bills', true, function(clean, operationId, execCtx) {
+      return BillingModule.updateProcessed(clean, {
+        operationId: operationId,
+        idempotencyKey: payload && payload.idempotencyKey,
+        requestHash: execCtx && execCtx.requestHash,
+        ownerToken: execCtx && execCtx.ownerToken,
+      });
+    }, {
+      deriveTargetId: function(_opId, clean) { return clean && clean.id ? String(clean.id) : null; },
+      verifyTargetFn: function(recoveredTarget, params) {
+        if (!recoveredTarget || !params || !params.operationId) return { state: 'NOT_APPLIED' };
+        if (typeof OperationJournalModule !== 'undefined') {
+          var entry = OperationJournalModule.getEntry(params.operationId);
+          if (entry) {
+            if (entry.status === 'COMPLETED') {
+              return { state: 'VALID', response: BillingModule.getBill(recoveredTarget.id) };
+            }
+            if (entry.status === 'RECONCILIATION_REQUIRED') {
+              return { state: 'AMBIGUOUS' };
+            }
+          }
+        }
+        return { state: 'NOT_APPLIED' };
+      },
+      isRetryableFailureFn: function(_err, operationId) {
+        if (typeof OperationJournalModule === 'undefined' || !operationId) return true;
+        var entry = OperationJournalModule.getEntry(operationId);
+        if (!entry) return true;
+        return entry.status === 'RESERVED' || entry.status === 'COMPENSATED';
+      },
+    });
+  },
   'bill.get': function(payload, sessionToken) { return BillingModule.getBill(payload.id); },
   'bill.list': function(payload, sessionToken) { return BillingModule.listBills(payload); },
   'bill.processed.bootstrap': function(payload, sessionToken) {
@@ -229,9 +427,19 @@ const ACTION_HANDLERS = {
 
   // Client Payments Module Actions (Phase 15)
   'billPayment.list': function(payload, sessionToken) { return PaymentsModule.list(payload, sessionToken); },
-  'billPayment.create': function(payload, sessionToken) { return PaymentsModule.create(payload, sessionToken); },
-  'billPayment.update': function(payload, sessionToken) { return PaymentsModule.update(payload, sessionToken); },
-  'billPayment.delete': function(payload, sessionToken) { return PaymentsModule.delete(payload, sessionToken); },
+  'billPayment.create': function(payload, sessionToken) {
+    return runIdempotentAction('billPayment.create', payload, sessionToken, 'bill_payments', true, function(clean) {
+      return PaymentsModule.create(clean, sessionToken);
+    }, { deriveTargetId: function(opId) { return 'BPAY-' + opId; } });
+  },
+  'billPayment.update': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return PaymentsModule.update(payload, sessionToken);
+  },
+  'billPayment.delete': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return PaymentsModule.delete(payload, sessionToken);
+  },
   'billPayment.ageing': function(payload, sessionToken) { return PaymentsModule.ageing(payload, sessionToken); },
 
   // Live Reporting Workbooks Synchronization Actions
@@ -246,6 +454,10 @@ const ACTION_HANDLERS = {
   'reporting.syncBillRow': function(payload) { return ReportingSyncModule.syncBillRow(payload); },
   'reporting.deleteBillRow': function(payload) { return ReportingSyncModule.deleteBillRow(payload); },
   'reporting.initialFullSync': function(payload) { return ReportingSyncModule.initialFullSync(payload); },
+  'reporting.inspectSchemas': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return ReportingSyncModule.inspectSchemas(payload || {});
+  },
 
   // System Seeding & Reset Actions
   'system.resetAndSeedEdgeCases': function(payload, sessionToken) { return seedRealEdgeCaseData(payload); },
@@ -253,6 +465,82 @@ const ACTION_HANDLERS = {
   // Trashbin & Data Recovery Vault Actions
   'trashbin.list': function(payload, sessionToken) { return TrashbinModule.listTrash(payload, sessionToken); },
   'trashbin.restore': function(payload, sessionToken) { return TrashbinModule.restore(payload.category, payload.id, sessionToken); },
+
+  // Phase 3: Manual Edit Sync & Change Log Actions
+  'sync.changes': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ManualEditSync.getRecentChanges(payload && payload.since);
+  },
+  'sync.installTriggers': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return ManualEditSync.installTriggers();
+  },
+
+  // Phase 7: Four-Workbook Automated Backup & Restore (Admin only + Staging-only fail-closed guard)
+  'backup.verifyFolder': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    BackupModule.assertStagingBackupAuthorized(payload || {});
+    return BackupModule.verifyBackupFolder(payload || {});
+  },
+  'backup.verifyWorkbooks': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    BackupModule.assertStagingBackupAuthorized();
+    return BackupModule.verifyStagingSourceWorkbooks();
+  },
+  'backup.run': function(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    var opts = payload || {};
+    BackupModule.assertStagingBackupAuthorized(opts);
+    opts.initiatedBy = opts.initiatedBy || session.username || session.userId || 'admin';
+    return BackupModule.runFourWorkbookBackup(opts);
+  },
+  'backup.list': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    BackupModule.assertStagingBackupAuthorized(payload || {});
+    return BackupModule.listBackupManifests(payload || {});
+  },
+  'backup.prune': function(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    var opts = payload || {};
+    BackupModule.assertStagingBackupAuthorized(opts);
+    opts.initiatedBy = opts.initiatedBy || session.username || session.userId || 'admin';
+    return BackupModule.pruneVerifiedBackups(opts);
+  },
+  'backup.installTrigger': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    BackupModule.assertStagingBackupAuthorized();
+    return BackupModule.installBackupTrigger();
+  },
+  'backup.restoreIsolated': function(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    var opts = payload || {};
+    BackupModule.assertStagingBackupAuthorized(opts);
+    opts.initiatedBy = opts.initiatedBy || session.username || session.userId || 'admin';
+    return BackupModule.restoreFourWorkbooksToIsolatedTargets(opts);
+  },
+  'backup.testFailureNotification': function(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    BackupModule.assertStagingBackupAuthorized();
+    var executionId = 'NOTIFY-TEST-' + Utilities.getUuid().slice(0, 8);
+    var testedAt = new Date().toISOString();
+    var subject = '[TMS Staging Backup FAILED] CONTROLLED FAILURE-NOTIFICATION TEST (' + executionId + ')';
+    var res = BackupModule.sendFailureNotification(subject, {
+      testType: 'CONTROLLED_FAILURE_NOTIFICATION_TEST',
+      executionId: executionId,
+      environment: 'staging',
+      initiatedBy: session.username || session.userId || 'admin',
+      reason: 'Simulated backup failure notification test (no backup run, no Drive/Sheet/Trigger changes)',
+      testedAt: testedAt,
+    });
+    return {
+      executionId: executionId,
+      testedAt: testedAt,
+      subject: subject,
+      sent: res.sent,
+      recipient: res.recipient,
+      error: res.error || null,
+    };
+  },
 };
 
 
@@ -316,13 +604,18 @@ function doPost(e) {
     const scriptProperties = PropertiesService.getScriptProperties();
     const configuredSecret = scriptProperties.getProperty("SHARED_SECRET");
 
-    // Allow secret from query params, body.secret, or headers if present
-    const incomingSecret =
-      (e.parameter && e.parameter.secret) ||
-      body.secret ||
-      (e.headers && (e.headers["x-tms-proxy-secret"] || e.headers["X-Tms-Proxy-Secret"]));
+    if (!configuredSecret || configuredSecret.trim().length < 16) {
+      return createJsonResponse({
+        success: false,
+        data: null,
+        message: "Server Security Fault: SHARED_SECRET is not configured or insecure on backend.",
+        errors: [{ code: "SECURITY_MISCONFIGURATION", message: "Server misconfigured" }],
+      });
+    }
 
-    if (configuredSecret && incomingSecret !== configuredSecret) {
+    // Next.js sends secret strictly inside the parsed JSON body (body.secret)
+    const incomingSecret = body && body.secret;
+    if (!incomingSecret || incomingSecret !== configuredSecret) {
       return createJsonResponse({
         success: false,
         data: null,
@@ -362,11 +655,38 @@ function doPost(e) {
     });
   } catch (error) {
     // Catch-all to prevent raw stack trace leakage
+    var isRuntimeFault =
+      error instanceof TypeError ||
+      error instanceof ReferenceError ||
+      error instanceof SyntaxError ||
+      error instanceof RangeError;
+    var rawMessage = error && error.message ? String(error.message) : '';
+    var isInfraError =
+      isRuntimeFault ||
+      rawMessage.indexOf('Configuration Error:') === 0 ||
+      rawMessage.indexOf('Failed to connect to Google Sheet') === 0 ||
+      rawMessage.indexOf('Exception:') === 0;
+
+    var errorCode =
+      error && error.code
+        ? String(error.code)
+        : isInfraError
+        ? 'INTERNAL_ERROR'
+        : 'VALIDATION_ERROR';
+
+    var safeMessage = isRuntimeFault
+      ? 'An unexpected server error occurred'
+      : rawMessage || 'An unexpected server error occurred';
+
+    var latestRecord = (error && error.latestRecord && typeof error.latestRecord === 'object')
+      ? error.latestRecord
+      : null;
+
     return createJsonResponse({
       success: false,
-      data: null,
-      message: error.message || "An unexpected server error occurred",
-      errors: [{ message: error.message || "Internal error" }],
+      data: latestRecord ? { latestRecord: latestRecord } : null,
+      message: safeMessage,
+      errors: [{ code: errorCode, message: safeMessage }],
     });
   }
 }
@@ -385,12 +705,90 @@ function handleHealthCheck(payload, sessionToken) {
 
   try {
     const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-    return {
+    const result = {
       ok: true,
       sheetConnected: true,
       spreadsheetName: spreadsheet.getName(),
+      spreadsheetId: spreadsheetId,
       timestamp: new Date().toISOString(),
     };
+
+    if (payload && payload.diagnostic) {
+      const sheets = spreadsheet.getSheets();
+      const sheetStats = [];
+      let totalRows = 0;
+      let emptyUpdatedAtCount = 0;
+
+      for (let i = 0; i < sheets.length; i++) {
+        const sh = sheets[i];
+        const name = sh.getName();
+        const lastRow = sh.getLastRow();
+        const lastCol = sh.getLastColumn();
+        const headers = lastRow > 0 && lastCol > 0 ? sh.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+        const dataRows = Math.max(0, lastRow - 1);
+        totalRows += dataRows;
+
+        // Check empty updatedAt if column exists
+        let emptyUpdatedAtInSheet = 0;
+        const updatedAtIdx = headers.indexOf('updatedAt');
+        if (updatedAtIdx !== -1 && dataRows > 0) {
+          const vals = sh.getRange(2, updatedAtIdx + 1, dataRows, 1).getValues();
+          for (let r = 0; r < vals.length; r++) {
+            if (!vals[r][0] || String(vals[r][0]).trim() === '') {
+              emptyUpdatedAtInSheet++;
+            }
+          }
+        }
+        emptyUpdatedAtCount += emptyUpdatedAtInSheet;
+
+        sheetStats.push({
+          name: name,
+          rowCount: dataRows,
+          totalRowsWithHeader: lastRow,
+          columnCount: lastCol,
+          headers: headers,
+          emptyUpdatedAtCount: emptyUpdatedAtInSheet,
+        });
+      }
+
+      // Check orphaned bill_items
+      let orphanedBillItemsCount = 0;
+      const billItemsSheet = spreadsheet.getSheetByName('bill_items');
+      const billsSheet = spreadsheet.getSheetByName('bills');
+      if (billItemsSheet && billsSheet && billItemsSheet.getLastRow() > 1) {
+        const billRows = SheetRepo.getAllRows('bills', false);
+        const billIds = new Set(billRows.map(function(b) { return b.id; }));
+        const itemRows = SheetRepo.getAllRows('bill_items', false);
+        for (let j = 0; j < itemRows.length; j++) {
+          if (!billIds.has(itemRows[j].billId)) {
+            orphanedBillItemsCount++;
+          }
+        }
+      }
+
+      // Check enquiries in BILLING status
+      let enquiriesInBillingCount = 0;
+      const enquiriesSheet = spreadsheet.getSheetByName('enquiries');
+      if (enquiriesSheet && enquiriesSheet.getLastRow() > 1) {
+        const enquiryRows = SheetRepo.getAllRows('enquiries', false);
+        for (let k = 0; k < enquiryRows.length; k++) {
+          if (enquiryRows[k].stage === 'BILLING' || enquiryRows[k].status === 'BILLING') {
+            enquiriesInBillingCount++;
+          }
+        }
+      }
+
+      result.diagnostic = {
+        sheetCount: sheets.length,
+        totalDataRows: totalRows,
+        emptyUpdatedAtTotal: emptyUpdatedAtCount,
+        orphanedBillItemsTotal: orphanedBillItemsCount,
+        enquiriesInBillingTotal: enquiriesInBillingCount,
+        sheets: sheetStats,
+      };
+    }
+
+    return result;
   } catch (err) {
     throw new Error("Failed to connect to Google Sheet with ID '" + spreadsheetId + "': " + err.message);
   }
@@ -398,51 +796,9 @@ function handleHealthCheck(payload, sessionToken) {
 
 /**
  * Web App GET Entrypoint (Convenience / Ping)
+ * Action execution is disabled on GET to prevent secret leakage and unauthorized state access.
  */
 function doGet(e) {
-  try {
-    if (e && e.parameter && (e.parameter.action || e.parameter.data)) {
-      var action = e.parameter.action;
-      var payload = {};
-      var sessionToken = e.parameter.sessionToken || '';
-
-      if (e.parameter.data) {
-        try {
-          var parsed = JSON.parse(e.parameter.data);
-          if (parsed.action) action = parsed.action;
-          if (parsed.payload) payload = parsed.payload;
-          if (parsed.sessionToken) sessionToken = parsed.sessionToken;
-        } catch (pe) {
-          // ignore
-        }
-      } else if (e.parameter.payload) {
-        try {
-          payload = JSON.parse(e.parameter.payload);
-        } catch (pe) {
-          payload = e.parameter.payload;
-        }
-      }
-
-      if (action && ACTION_HANDLERS[action]) {
-        var handler = ACTION_HANDLERS[action];
-        var result = handler(payload, sessionToken);
-        return createJsonResponse({
-          success: true,
-          data: result,
-          message: "Operation completed successfully",
-          errors: [],
-        });
-      }
-    }
-  } catch (err) {
-    return createJsonResponse({
-      success: false,
-      data: null,
-      message: err.message || "An unexpected server error occurred",
-      errors: [{ message: err.message || "Internal error" }],
-    });
-  }
-
   return createJsonResponse({
     success: true,
     data: {

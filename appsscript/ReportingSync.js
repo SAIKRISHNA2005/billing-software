@@ -1,10 +1,10 @@
 /**
  * Transport & Logistics Management System (TMS)
- * Live Reporting & Synchronization System
+ * Live Reporting & Synchronization System (Phase 9: Header-Based & Retry-Safe)
  * Workbooks:
- * 1. Daily Report (Single sheet, 23 standard columns + hidden ID)
- * 2. Client-Wise Report (Dynamic sheet per CLIENT, 23 standard columns + hidden ID)
- * 3. Processed Bills (12 columns + hidden ID)
+ * 1. Daily Report (Header-mapped, stable _enquiryId matching)
+ * 2. Client-Wise Report (Dynamic sheet per CLIENT, header-mapped, stable _enquiryId matching)
+ * 3. Processed Bills (Header-mapped, stable _billId matching)
  */
 
 var ReportingSyncModule = (function () {
@@ -32,7 +32,7 @@ var ReportingSyncModule = (function () {
     'Movement Status',
     'Shipping Status',
     'Comments',
-    '_enquiryId' // Column 24: Unique identifier for deterministic upsert matching
+    '_enquiryId'
   ];
 
   var PROCESSED_BILLS_HEADERS = [
@@ -48,8 +48,27 @@ var ReportingSyncModule = (function () {
     'Outstanding Amount',
     'Status',
     'Processed At',
-    '_billId' // Column 13: Unique identifier for deterministic upsert matching
+    '_billId'
   ];
+
+  function _schemaError(msg) {
+    var err = new Error('SCHEMA_VALIDATION_ERROR: ' + msg);
+    err.code = 'SCHEMA_VALIDATION_ERROR';
+    return err;
+  }
+
+  function _duplicateIdError(msg) {
+    var err = new Error('AMBIGUOUS_DUPLICATE_ID: ' + msg);
+    err.code = 'AMBIGUOUS_DUPLICATE_ID';
+    return err;
+  }
+
+  function _toSafeRupees(val) {
+    if (typeof FinanceUtils !== 'undefined' && FinanceUtils.parseOptionalStoredToPaise) {
+      return FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(val, { allowNegative: false }));
+    }
+    return Number(val) || 0;
+  }
 
   /**
    * Cleans name for use as a valid Excel/Google Sheet tab name
@@ -105,117 +124,245 @@ var ReportingSyncModule = (function () {
     range.setFontWeight('bold');
     range.setHorizontalAlignment('center');
     sheet.setFrozenRows(1);
-    // Hide the last ID column so report remains clean for end users
     try {
       sheet.hideColumns(headers.length);
     } catch (e) {}
   }
 
+  /**
+   * Builds a 1-indexed header-to-column map and rejects duplicate headers.
+   */
+  function buildHeaderMap(sheet) {
+    var lastCol = sheet.getLastColumn();
+    if (lastCol < 1 || sheet.getLastRow() < 1) {
+      throw _schemaError('Sheet "' + sheet.getName() + '" has no header row.');
+    }
+    var rawHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var colByName = {};
+    var duplicates = [];
+    var headers = [];
+    for (var c = 0; c < rawHeaders.length; c++) {
+      var h = String(rawHeaders[c] === null || rawHeaders[c] === undefined ? '' : rawHeaders[c]).trim();
+      headers.push(h);
+      if (!h) continue;
+      if (colByName[h]) {
+        if (duplicates.indexOf(h) === -1) duplicates.push(h);
+      } else {
+        colByName[h] = c + 1; // 1-indexed
+      }
+    }
+    if (duplicates.length > 0) {
+      throw _schemaError('Duplicate header(s) in "' + sheet.getName() + '": ' + duplicates.join(', '));
+    }
+    return {
+      headers: headers,
+      colByName: colByName,
+      totalCols: lastCol
+    };
+  }
+
+  function validateRequiredHeaders(headerMap, requiredHeaders, sheetName) {
+    var missing = [];
+    for (var i = 0; i < requiredHeaders.length; i++) {
+      if (!headerMap.colByName[requiredHeaders[i]]) {
+        missing.push(requiredHeaders[i]);
+      }
+    }
+    if (missing.length > 0) {
+      throw _schemaError('Missing required header(s) in "' + sheetName + '": ' + missing.join(', '));
+    }
+  }
+
+  function buildDailyFieldMap(r) {
+    return {
+      'Creation Date': r.creationDate || '',
+      'Booking Date': r.bookingDate || '',
+      'Company Name': r.companyName || '',
+      'Type': r.loadingType || r.type || 'Import',
+      'Client Name': r.clientName || '',
+      'Billing Number': r.billingNumber || '-',
+      'Booking Number': r.bookingNumber || r.transactionNo || r.id || '',
+      'Feet': r.feet || '40 FT',
+      'Container Number': r.containerNumber || '',
+      'Seal Number': r.sealNumber || '-',
+      'Vehicle Number': r.vehicleNumber || '',
+      'Driver Number': r.driverNumber || '-',
+      'Diesel': _toSafeRupees(r.diesel),
+      'Advance': _toSafeRupees(r.advance),
+      'Company In': r.companyIn || '',
+      'Company Out': r.companyOut || '',
+      'Print In': r.printIn || '',
+      'Print Out': r.printOut || '',
+      'Port In': r.portIn || '',
+      'Port Out': r.portOut || '',
+      'Movement Status': r.movementStatus || 'NOT_MOVED',
+      'Shipping Status': r.shippingStatus || 'PENDING',
+      'Comments': r.comments || '',
+      '_enquiryId': String(r.id || r.enquiryId || '')
+    };
+  }
+
+  function buildBillFieldMap(b) {
+    return {
+      'Bill Number': b.billNumber || b.id || '',
+      'Company Name': b.companyName || '',
+      'Client Name': b.clientName || '',
+      'Billing Date': safeDateStr(b.billingDate),
+      'Financial Year': b.financialYear || '',
+      'Subtotal': _toSafeRupees(b.subtotal),
+      'Tax Amount': _toSafeRupees(b.taxAmount),
+      'Total Amount': _toSafeRupees(b.totalAmount),
+      'Paid Amount': _toSafeRupees(b.paidAmount),
+      'Outstanding Amount': _toSafeRupees(b.outstandingAmount),
+      'Status': b.status || 'PROCESSED',
+      'Processed At': safeDateStr(b.processedAt || b.createdAt),
+      '_billId': String(b.id || b.billId || '')
+    };
+  }
+
   function formatRowData(r) {
-    return [
-      r.creationDate || '',
-      r.bookingDate || '',
-      r.companyName || '',
-      r.loadingType || r.type || 'Import',
-      r.clientName || '',
-      r.billingNumber || '-',
-      r.bookingNumber || r.transactionNo || r.id || '',
-      r.feet || '40 FT',
-      r.containerNumber || '',
-      r.sealNumber || '-',
-      r.vehicleNumber || '',
-      r.driverNumber || '-',
-      Number(r.diesel) || 0,
-      Number(r.advance) || 0,
-      r.companyIn || '',
-      r.companyOut || '',
-      r.printIn || '',
-      r.printOut || '',
-      r.portIn || '',
-      r.portOut || '',
-      r.movementStatus || 'NOT_MOVED',
-      r.shippingStatus || 'PENDING',
-      r.comments || '',
-      r.id || r.enquiryId || ''
-    ];
+    var map = buildDailyFieldMap(r);
+    return DAILY_HEADERS.map(function (h) { return map[h]; });
   }
 
   function formatBillRowData(b) {
-    return [
-      b.billNumber || b.id || '',
-      b.companyName || '',
-      b.clientName || '',
-      safeDateStr(b.billingDate),
-      b.financialYear || '',
-      Number(b.subtotal) || 0,
-      Number(b.taxAmount) || 0,
-      Number(b.totalAmount) || 0,
-      Number(b.paidAmount) || 0,
-      Number(b.outstandingAmount) || 0,
-      b.status || 'PROCESSED',
-      safeDateStr(b.processedAt || b.createdAt),
-      b.id || b.billId || ''
-    ];
+    var map = buildBillFieldMap(b);
+    return PROCESSED_BILLS_HEADERS.map(function (h) { return map[h]; });
+  }
+
+  function _findMatchingRows(sheet, colIndex, matchValue) {
+    var lastRow = sheet.getLastRow();
+    var matches = [];
+    if (lastRow <= 1) return matches;
+    var values = sheet.getRange(2, colIndex, lastRow - 1, 1).getValues();
+    var target = String(matchValue);
+    for (var i = 0; i < values.length; i++) {
+      if (String(values[i][0]) === target) {
+        matches.push(i + 2);
+      }
+    }
+    return matches;
+  }
+
+  function _upsertByHeader(sheet, headerMap, idHeader, idValue, fieldMap) {
+    var idCol = headerMap.colByName[idHeader];
+    var matches = _findMatchingRows(sheet, idCol, idValue);
+    if (matches.length > 1) {
+      throw _duplicateIdError(
+        'Multiple rows (' + matches.length + ') found for ' + idHeader + '=' + idValue + ' in "' + sheet.getName() + '".'
+      );
+    }
+
+    var rowIndex;
+    var rowArray;
+    var action;
+    if (matches.length === 1) {
+      rowIndex = matches[0];
+      rowArray = sheet.getRange(rowIndex, 1, 1, headerMap.totalCols).getValues()[0];
+      action = 'UPDATED';
+    } else {
+      rowIndex = sheet.getLastRow() + 1;
+      rowArray = [];
+      for (var k = 0; k < headerMap.totalCols; k++) rowArray.push('');
+      action = 'INSERTED';
+    }
+
+    var keys = Object.keys(fieldMap);
+    for (var i = 0; i < keys.length; i++) {
+      var hName = keys[i];
+      var col1Based = headerMap.colByName[hName];
+      if (col1Based) {
+        rowArray[col1Based - 1] = fieldMap[hName];
+      }
+    }
+
+    sheet.getRange(rowIndex, 1, 1, headerMap.totalCols).setValues([rowArray]);
+    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
+    return action;
+  }
+
+  function _deleteByHeader(sheet, headerMap, idHeader, idValue) {
+    var idCol = headerMap.colByName[idHeader];
+    var matches = _findMatchingRows(sheet, idCol, idValue);
+    if (matches.length > 1) {
+      throw _duplicateIdError(
+        'Multiple rows (' + matches.length + ') found for ' + idHeader + '=' + idValue + ' in "' + sheet.getName() + '".'
+      );
+    }
+    if (matches.length === 1) {
+      sheet.deleteRow(matches[0]);
+      if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
+      return 'DELETED';
+    }
+    return 'NOT_FOUND';
+  }
+
+  function _withLockAndOptionalIdempotency(opName, payload, fn) {
+    if (payload && payload.idempotencyKey) {
+      if (typeof IdempotencyModule === 'undefined' || !IdempotencyModule.executeWithIdempotency) {
+        throw new Error('IDEMPOTENCY_UNAVAILABLE: IdempotencyModule is required when idempotencyKey is provided.');
+      }
+      return IdempotencyModule.executeWithIdempotency({
+        action: 'reporting.' + opName,
+        actorId: payload.actorId || 'SYSTEM',
+        idempotencyKey: payload.idempotencyKey,
+        payload: payload,
+        targetSheet: null,
+        executeFn: function () {
+          return fn();
+        }
+      });
+    }
+    if (typeof SheetRepo !== 'undefined' && SheetRepo.withScriptLock) {
+      return SheetRepo.withScriptLock('reporting:' + opName, fn);
+    }
+    return fn();
   }
 
   /**
-   * WORKBOOK 1: Upsert Daily Report Row
+   * WORKBOOK 1: Upsert Daily Report Row (header-based, duplicate-safe)
    */
   function syncDailyRow(payload) {
-    var ss = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
-    var sheet = ss.getSheetByName('Daily Report');
-    if (!sheet) {
-      sheet = ss.insertSheet('Daily Report', 0);
-    }
-
-    if (sheet.getLastRow() === 0) {
-      applyHeaderStyles(sheet, DAILY_HEADERS);
-    }
-
+    payload = payload || {};
     var enquiryId = payload.id || payload.enquiryId;
     if (!enquiryId) throw new Error('Missing enquiryId for Daily Report sync');
 
-    var rowValues = formatRowData(payload);
-    var lastRow = sheet.getLastRow();
-    var matchRowIndex = -1;
-
-    if (lastRow > 1) {
-      var idValues = sheet.getRange(2, 24, lastRow - 1, 1).getValues();
-      for (var i = 0; i < idValues.length; i++) {
-        if (String(idValues[i][0]) === String(enquiryId)) {
-          matchRowIndex = i + 2;
-          break;
-        }
+    return _withLockAndOptionalIdempotency('syncDailyRow', payload, function () {
+      var ss = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
+      var sheet = ss.getSheetByName('Daily Report');
+      if (!sheet) {
+        sheet = ss.insertSheet('Daily Report', 0);
       }
-    }
+      if (sheet.getLastRow() === 0) {
+        applyHeaderStyles(sheet, DAILY_HEADERS);
+      }
 
-    if (matchRowIndex > 1) {
-      sheet.getRange(matchRowIndex, 1, 1, DAILY_HEADERS.length).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
-
-    return { success: true, action: matchRowIndex > 1 ? 'UPDATED' : 'INSERTED', enquiryId: enquiryId };
+      var headerMap = buildHeaderMap(sheet);
+      validateRequiredHeaders(headerMap, DAILY_HEADERS, sheet.getName());
+      var fieldMap = buildDailyFieldMap(payload);
+      var action = _upsertByHeader(sheet, headerMap, '_enquiryId', enquiryId, fieldMap);
+      return { success: true, action: action, enquiryId: enquiryId };
+    });
   }
 
   /**
-   * WORKBOOK 1: Delete Daily Report Row
+   * WORKBOOK 1: Delete Daily Report Row (header-based, duplicate-safe)
    */
   function deleteDailyRow(payload) {
-    var ss = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
-    var sheet = ss.getSheetByName('Daily Report');
-    if (!sheet || sheet.getLastRow() <= 1) return { success: true, action: 'NOOP' };
-
+    payload = payload || {};
     var enquiryId = payload.id || payload.enquiryId;
-    var lastRow = sheet.getLastRow();
-    var idValues = sheet.getRange(2, 24, lastRow - 1, 1).getValues();
-    for (var i = 0; i < idValues.length; i++) {
-      if (String(idValues[i][0]) === String(enquiryId)) {
-        sheet.deleteRow(i + 2);
-        return { success: true, action: 'DELETED', enquiryId: enquiryId };
-      }
-    }
-    return { success: true, action: 'NOT_FOUND' };
+    if (!enquiryId) throw new Error('Missing enquiryId for Daily Report delete');
+
+    return _withLockAndOptionalIdempotency('deleteDailyRow', payload, function () {
+      var ss = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
+      var sheet = ss.getSheetByName('Daily Report');
+      if (!sheet || sheet.getLastRow() <= 1) return { success: true, action: 'NOOP' };
+
+      var headerMap = buildHeaderMap(sheet);
+      validateRequiredHeaders(headerMap, ['_enquiryId'], sheet.getName());
+      var action = _deleteByHeader(sheet, headerMap, '_enquiryId', enquiryId);
+      return { success: true, action: action, enquiryId: enquiryId };
+    });
   }
 
   /**
@@ -234,173 +381,235 @@ var ReportingSyncModule = (function () {
   }
 
   /**
-   * WORKBOOK 2: Upsert Client-Wise Row
+   * WORKBOOK 2: Upsert Client-Wise Row (header-based, duplicate-safe)
    */
   function syncClientRow(payload) {
-    var ss = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
-    var targetClientName = payload.clientName || 'General';
-    var sheet = ensureClientSheet(ss, targetClientName);
-
+    payload = payload || {};
     var enquiryId = payload.id || payload.enquiryId;
     if (!enquiryId) throw new Error('Missing enquiryId for Client Report sync');
 
-    // If client changed from oldClientName, remove row from old client sheet
-    if (payload.oldClientName && sanitizeSheetName(payload.oldClientName) !== sanitizeSheetName(targetClientName)) {
-      var oldSheet = ss.getSheetByName(sanitizeSheetName(payload.oldClientName));
-      if (oldSheet && oldSheet.getLastRow() > 1) {
-        var oldIds = oldSheet.getRange(2, 24, oldSheet.getLastRow() - 1, 1).getValues();
-        for (var k = 0; k < oldIds.length; k++) {
-          if (String(oldIds[k][0]) === String(enquiryId)) {
-            oldSheet.deleteRow(k + 2);
-            break;
+    return _withLockAndOptionalIdempotency('syncClientRow', payload, function () {
+      var ss = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
+      var targetClientName = payload.clientName || 'General';
+      var sheet = ensureClientSheet(ss, targetClientName);
+
+      var headerMap = buildHeaderMap(sheet);
+      validateRequiredHeaders(headerMap, DAILY_HEADERS, sheet.getName());
+
+      if (payload.oldClientName && sanitizeSheetName(payload.oldClientName) !== sanitizeSheetName(targetClientName)) {
+        var oldSheet = ss.getSheetByName(sanitizeSheetName(payload.oldClientName));
+        if (oldSheet && oldSheet.getLastRow() > 1) {
+          var oldHeaderMap = buildHeaderMap(oldSheet);
+          if (oldHeaderMap.colByName['_enquiryId']) {
+            _deleteByHeader(oldSheet, oldHeaderMap, '_enquiryId', enquiryId);
           }
         }
       }
-    }
 
-    var rowValues = formatRowData(payload);
-    var lastRow = sheet.getLastRow();
-    var matchRowIndex = -1;
-
-    if (lastRow > 1) {
-      var idValues = sheet.getRange(2, 24, lastRow - 1, 1).getValues();
-      for (var i = 0; i < idValues.length; i++) {
-        if (String(idValues[i][0]) === String(enquiryId)) {
-          matchRowIndex = i + 2;
-          break;
-        }
-      }
-    }
-
-    if (matchRowIndex > 1) {
-      sheet.getRange(matchRowIndex, 1, 1, DAILY_HEADERS.length).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
-
-    return {
-      success: true,
-      action: matchRowIndex > 1 ? 'UPDATED' : 'INSERTED',
-      client: sanitizeSheetName(targetClientName),
-      enquiryId: enquiryId
-    };
+      var fieldMap = buildDailyFieldMap(payload);
+      var action = _upsertByHeader(sheet, headerMap, '_enquiryId', enquiryId, fieldMap);
+      return {
+        success: true,
+        action: action,
+        client: sanitizeSheetName(targetClientName),
+        enquiryId: enquiryId
+      };
+    });
   }
 
   /**
-   * WORKBOOK 2: Delete Client-Wise Row
+   * WORKBOOK 2: Delete Client-Wise Row (header-based, duplicate-safe)
    */
   function deleteClientRow(payload) {
-    var ss = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
+    payload = payload || {};
     var targetClientName = payload.clientName;
     var enquiryId = payload.id || payload.enquiryId;
+    if (!enquiryId) throw new Error('Missing enquiryId for Client Report delete');
 
-    var sheetsToSearch = [];
-    if (targetClientName) {
-      var s = ss.getSheetByName(sanitizeSheetName(targetClientName));
-      if (s) sheetsToSearch.push(s);
-    } else {
-      sheetsToSearch = ss.getSheets();
-    }
+    return _withLockAndOptionalIdempotency('deleteClientRow', payload, function () {
+      var ss = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
+      var sheetsToSearch = [];
+      if (targetClientName) {
+        var s = ss.getSheetByName(sanitizeSheetName(targetClientName));
+        if (s) sheetsToSearch.push(s);
+      } else {
+        sheetsToSearch = ss.getSheets();
+      }
 
-    for (var sIdx = 0; sIdx < sheetsToSearch.length; sIdx++) {
-      var sh = sheetsToSearch[sIdx];
-      var lastRow = sh.getLastRow();
-      if (lastRow > 1) {
-        var ids = sh.getRange(2, 24, lastRow - 1, 1).getValues();
-        for (var r = 0; r < ids.length; r++) {
-          if (String(ids[r][0]) === String(enquiryId)) {
-            sh.deleteRow(r + 2);
+      for (var sIdx = 0; sIdx < sheetsToSearch.length; sIdx++) {
+        var sh = sheetsToSearch[sIdx];
+        if (sh.getLastRow() > 1) {
+          var headerMap = buildHeaderMap(sh);
+          if (!headerMap.colByName['_enquiryId']) continue;
+          var action = _deleteByHeader(sh, headerMap, '_enquiryId', enquiryId);
+          if (action === 'DELETED') {
             return { success: true, action: 'DELETED', client: sh.getName(), enquiryId: enquiryId };
           }
         }
       }
-    }
-    return { success: true, action: 'NOT_FOUND' };
+      return { success: true, action: 'NOT_FOUND' };
+    });
   }
 
   /**
-   * WORKBOOK 3: Upsert Processed Bill Row
+   * WORKBOOK 3: Upsert Processed Bill Row (header-based, _billId primary, duplicate-safe)
    */
   function syncBillRow(payload) {
-    var ss = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
-    var sheet = ss.getSheetByName('Processed Bills');
-    if (!sheet) {
-      sheet = ss.insertSheet('Processed Bills', 0);
-    }
-
-    if (sheet.getLastRow() === 0) {
-      applyHeaderStyles(sheet, PROCESSED_BILLS_HEADERS);
-    }
-
+    payload = payload || {};
     var billId = payload.id || payload.billId;
     var billNumber = payload.billNumber;
     if (!billId && !billNumber) throw new Error('Missing billId / billNumber for Processed Bills sync');
 
-    var rowValues = formatBillRowData(payload);
-    var lastRow = sheet.getLastRow();
-    var matchRowIndex = -1;
+    return _withLockAndOptionalIdempotency('syncBillRow', payload, function () {
+      var ss = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
+      var sheet = ss.getSheetByName('Processed Bills');
+      if (!sheet) {
+        sheet = ss.insertSheet('Processed Bills', 0);
+      }
+      if (sheet.getLastRow() === 0) {
+        applyHeaderStyles(sheet, PROCESSED_BILLS_HEADERS);
+      }
 
-    if (lastRow > 1) {
-      var idValues = sheet.getRange(2, 13, lastRow - 1, 1).getValues();
-      var numValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      for (var i = 0; i < idValues.length; i++) {
-        var rId = String(idValues[i][0]);
-        var rNum = String(numValues[i][0]);
-        if ((billId && rId === String(billId)) || (billNumber && rNum === String(billNumber))) {
-          matchRowIndex = i + 2;
-          break;
+      var headerMap = buildHeaderMap(sheet);
+      validateRequiredHeaders(headerMap, PROCESSED_BILLS_HEADERS, sheet.getName());
+      var fieldMap = buildBillFieldMap(payload);
+
+      var action;
+      if (billId) {
+        action = _upsertByHeader(sheet, headerMap, '_billId', billId, fieldMap);
+      } else {
+        action = _upsertByHeader(sheet, headerMap, 'Bill Number', billNumber, fieldMap);
+      }
+
+      return {
+        success: true,
+        action: action,
+        billNumber: billNumber,
+        billId: billId
+      };
+    });
+  }
+
+  /**
+   * WORKBOOK 3: Delete Processed Bill Row (header-based, duplicate-safe)
+   */
+  function deleteBillRow(payload) {
+    payload = payload || {};
+    var billId = payload.id || payload.billId;
+    var billNumber = payload.billNumber;
+    if (!billId && !billNumber) throw new Error('Missing billId / billNumber for Processed Bills delete');
+
+    return _withLockAndOptionalIdempotency('deleteBillRow', payload, function () {
+      var ss = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
+      var sheet = ss.getSheetByName('Processed Bills');
+      if (!sheet || sheet.getLastRow() <= 1) return { success: true, action: 'NOOP' };
+
+      var headerMap = buildHeaderMap(sheet);
+      validateRequiredHeaders(headerMap, ['_billId', 'Bill Number'], sheet.getName());
+
+      var action = billId
+        ? _deleteByHeader(sheet, headerMap, '_billId', billId)
+        : _deleteByHeader(sheet, headerMap, 'Bill Number', billNumber);
+      if (action === 'NOT_FOUND' && billId && billNumber) {
+        action = _deleteByHeader(sheet, headerMap, 'Bill Number', billNumber);
+      }
+      return { success: true, action: action, billNumber: billNumber, billId: billId };
+    });
+  }
+
+  function _inspectSingleSheet(sheet, idHeader) {
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    var headers = lastCol > 0 && lastRow > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); }) : [];
+    var dataRows = Math.max(0, lastRow - 1);
+    var duplicateIds = [];
+    var seen = {};
+    var missingIdRows = 0;
+
+    if (idHeader && dataRows > 0) {
+      var colIdx = headers.indexOf(idHeader);
+      if (colIdx !== -1) {
+        var vals = sheet.getRange(2, colIdx + 1, dataRows, 1).getValues();
+        for (var i = 0; i < vals.length; i++) {
+          var v = String(vals[i][0] || '').trim();
+          if (!v) {
+            missingIdRows++;
+          } else if (seen[v]) {
+            if (duplicateIds.indexOf(v) === -1) duplicateIds.push(v);
+          } else {
+            seen[v] = true;
+          }
         }
       }
     }
 
-    if (matchRowIndex > 1) {
-      sheet.getRange(matchRowIndex, 1, 1, PROCESSED_BILLS_HEADERS.length).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
-
     return {
-      success: true,
-      action: matchRowIndex > 1 ? 'UPDATED' : 'INSERTED',
-      billNumber: billNumber,
-      billId: billId
+      sheetName: sheet.getName(),
+      headers: headers,
+      dataRowCount: dataRows,
+      missingIdRows: missingIdRows,
+      duplicateIds: duplicateIds
     };
   }
 
   /**
-   * WORKBOOK 3: Delete Processed Bill Row
+   * Read-only schema & duplicate inspection across all reporting workbooks and Master sequences.
    */
-  function deleteBillRow(payload) {
-    var ss = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
-    var sheet = ss.getSheetByName('Processed Bills');
-    if (!sheet || sheet.getLastRow() <= 1) return { success: true, action: 'NOOP' };
+  function inspectSchemas(payload) {
+    payload = payload || {};
+    var dailySS = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
+    var clientSS = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
+    var billsSS = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
 
-    var billId = payload.id || payload.billId;
-    var billNumber = payload.billNumber;
-    var lastRow = sheet.getLastRow();
-    var idValues = sheet.getRange(2, 13, lastRow - 1, 1).getValues();
-    var numValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    var dailySheets = dailySS.getSheets().map(function (sh) { return _inspectSingleSheet(sh, '_enquiryId'); });
+    var clientSheets = clientSS.getSheets().map(function (sh) { return _inspectSingleSheet(sh, '_enquiryId'); });
+    var billsSheets = billsSS.getSheets().map(function (sh) { return _inspectSingleSheet(sh, '_billId'); });
 
-    for (var i = 0; i < idValues.length; i++) {
-      var rId = String(idValues[i][0]);
-      var rNum = String(numValues[i][0]);
-      if ((billId && rId === String(billId)) || (billNumber && rNum === String(billNumber))) {
-        sheet.deleteRow(i + 2);
-        return { success: true, action: 'DELETED', billNumber: billNumber, billId: billId };
+    var sequences = typeof SheetRepo !== 'undefined' ? SheetRepo.getAllRows('number_sequences', true) : [];
+    var masterEnquiries = typeof SheetRepo !== 'undefined' ? SheetRepo.getAllRows('enquiries', true) : [];
+    var masterBills = typeof SheetRepo !== 'undefined' ? SheetRepo.getAllRows('bills', true) : [];
+
+    var enqSeen = {};
+    var enqDupIds = [];
+    var sampleEnquiryIds = [];
+    for (var i = 0; i < masterEnquiries.length; i++) {
+      var eid = String(masterEnquiries[i].id || '').trim();
+      if (eid) {
+        if (sampleEnquiryIds.length < 5) sampleEnquiryIds.push(eid);
+        if (enqSeen[eid] && enqDupIds.indexOf(eid) === -1) enqDupIds.push(eid);
+        enqSeen[eid] = true;
       }
     }
-    return { success: true, action: 'NOT_FOUND' };
+
+    var sampleBillNumbers = [];
+    for (var j = 0; j < masterBills.length; j++) {
+      if (masterBills[j].billNumber && sampleBillNumbers.length < 5) {
+        sampleBillNumbers.push({ id: masterBills[j].id, billNumber: masterBills[j].billNumber });
+      }
+    }
+
+    return {
+      dailyReport: { id: dailySS.getId(), name: dailySS.getName(), sheets: dailySheets },
+      clientReport: { id: clientSS.getId(), name: clientSS.getName(), sheetCount: clientSheets.length, sheets: clientSheets },
+      processedBills: { id: billsSS.getId(), name: billsSS.getName(), sheets: billsSheets },
+      masterSummary: {
+        enquiriesCount: masterEnquiries.length,
+        enquiriesDuplicateIds: enqDupIds,
+        sampleEnquiryIds: sampleEnquiryIds,
+        billsCount: masterBills.length,
+        sampleBillNumbers: sampleBillNumbers,
+        sequences: sequences.map(function (s) { return { sequenceKey: s.sequenceKey, financialYear: s.financialYear, currentValue: s.currentValue }; })
+      }
+    };
   }
 
   /**
    * INITIAL FULL SYNC
    * Reads all master data and populates all 3 workbooks
-   * Note: Workbook 2 is strictly CLIENT-WISE (one dynamic sheet per client)
    */
   function initialFullSync(payload) {
     payload = payload || {};
 
-    // 1. Fetch all data from master database sheet
     var enquiries = SheetRepo.getAllRows('enquiries').filter(function (e) { return !e.deletedAt; });
     var movements = SheetRepo.getAllRows('movements').filter(function (m) { return !m.deletedAt; });
     var companies = SheetRepo.getAllRows('companies').filter(function (c) { return !c.deletedAt; });
@@ -425,7 +634,6 @@ var ReportingSyncModule = (function () {
     var billMap = {};
     bills.forEach(function (b) { billMap[b.id] = b.billNumber; });
 
-    // Format all enquiries for reporting
     var mappedEnquiries = enquiries.map(function (e) {
       var mov = movMap[e.id] || {};
       var con = containerMap[e.containerId] || {};
@@ -443,8 +651,8 @@ var ReportingSyncModule = (function () {
         sealNumber: e.sealNumber || '-',
         vehicleNumber: vehicleMap[e.vehicleId] || e.vehicleNo || e.vehicleNumber || '',
         driverNumber: driverMap[e.driverId] || e.driverPhone || e.driverInfo || '-',
-        diesel: Number(e.dieselAmount) || 0,
-        advance: Number(e.advanceAmount) || 0,
+        diesel: _toSafeRupees(e.dieselAmount),
+        advance: _toSafeRupees(e.advanceAmount),
         companyIn: mov.companyInTime || '',
         companyOut: mov.companyOutTime || '',
         printIn: mov.printInTime || '',
@@ -457,7 +665,6 @@ var ReportingSyncModule = (function () {
       };
     });
 
-    // --- WORKBOOK 1: Daily Report Full Sync ---
     var dailySS = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
     var dailySheet = dailySS.getSheetByName('Daily Report');
     if (!dailySheet) dailySheet = dailySS.insertSheet('Daily Report', 0);
@@ -468,14 +675,10 @@ var ReportingSyncModule = (function () {
       dailySheet.getRange(2, 1, dailyRows.length, DAILY_HEADERS.length).setValues(dailyRows);
     }
 
-    // --- WORKBOOK 2: Client-Wise Full Sync ---
     var clientSS = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
-    
-    // 1. Create a temporary sheet so we can delete old company-named sheets cleanly
     var tempSheet = clientSS.getSheetByName('__temp_init__');
     if (!tempSheet) tempSheet = clientSS.insertSheet('__temp_init__');
 
-    // 2. Delete all existing sheets (removes previous company-named sheets)
     var existingSheets = clientSS.getSheets();
     for (var es = 0; es < existingSheets.length; es++) {
       if (existingSheets[es].getName() !== '__temp_init__') {
@@ -485,7 +688,6 @@ var ReportingSyncModule = (function () {
       }
     }
 
-    // 3. Group records by CLIENT name
     var clientGroups = {};
     clients.forEach(function (c) {
       var sName = sanitizeSheetName(c.name);
@@ -497,7 +699,6 @@ var ReportingSyncModule = (function () {
       clientGroups[sName].push(r);
     });
 
-    // If no clients exist, create at least 'General Client'
     if (Object.keys(clientGroups).length === 0) {
       clientGroups['General Client'] = [];
     }
@@ -514,12 +715,10 @@ var ReportingSyncModule = (function () {
       createdClientSheets.push(sName);
     });
 
-    // 4. Remove the temporary sheet
     try {
       clientSS.deleteSheet(tempSheet);
     } catch (e) {}
 
-    // --- WORKBOOK 3: Processed Bills Full Sync ---
     var billsSS = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
     var billsSheet = billsSS.getSheetByName('Processed Bills');
     if (!billsSheet) billsSheet = billsSS.insertSheet('Processed Bills', 0);
@@ -531,17 +730,15 @@ var ReportingSyncModule = (function () {
     });
 
     var mappedBills = processedBills.map(function (b) {
-      var tot = Number(b.totalAmount) || 0;
-      var paid = Number(b.paidAmount) || 0;
-      var sub = Number(b.subtotal);
-      if (isNaN(sub) || sub === 0) sub = tot;
-      var out = Number(
-        b.outstandingAmount !== undefined && b.outstandingAmount !== ''
-          ? b.outstandingAmount
-          : b.pendingAmount !== undefined && b.pendingAmount !== ''
-          ? b.pendingAmount
-          : Math.max(0, tot - paid)
-      );
+      var tot = _toSafeRupees(b.totalAmount);
+      var paid = _toSafeRupees(b.paidAmount);
+      var sub = _toSafeRupees(b.subtotal);
+      if (sub === 0) sub = tot;
+      var out = b.outstandingAmount !== undefined && b.outstandingAmount !== ''
+        ? _toSafeRupees(b.outstandingAmount)
+        : b.pendingAmount !== undefined && b.pendingAmount !== ''
+        ? _toSafeRupees(b.pendingAmount)
+        : Math.max(0, tot - paid);
 
       return {
         id: b.id,
@@ -551,7 +748,7 @@ var ReportingSyncModule = (function () {
         billingDate: safeDateStr(b.billingDate),
         financialYear: b.financialYear || '',
         subtotal: sub,
-        taxAmount: Number(b.taxAmount) || 0,
+        taxAmount: _toSafeRupees(b.taxAmount),
         totalAmount: tot,
         paidAmount: paid,
         outstandingAmount: out,
@@ -585,11 +782,15 @@ var ReportingSyncModule = (function () {
   }
 
   return {
+    DAILY_HEADERS: DAILY_HEADERS,
+    PROCESSED_BILLS_HEADERS: PROCESSED_BILLS_HEADERS,
+    buildHeaderMap: buildHeaderMap,
+    validateRequiredHeaders: validateRequiredHeaders,
+    inspectSchemas: inspectSchemas,
     syncDailyRow: syncDailyRow,
     deleteDailyRow: deleteDailyRow,
     syncClientRow: syncClientRow,
     deleteClientRow: deleteClientRow,
-    // Aliases for company naming compatibility
     syncCompanyRow: syncClientRow,
     deleteCompanyRow: deleteClientRow,
     ensureClientSheet: function (payload) {

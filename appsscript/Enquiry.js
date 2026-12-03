@@ -141,7 +141,14 @@ const EnquiryModule = {
 
     // Check if ID
     const byId = SheetRepo.getRowById('vehicles', str);
-    if (byId) return byId;
+    if (byId) {
+      if (!SheetRepo.isRowActive(byId)) {
+        const err = new Error('Referenced vehicle ID "' + byId.id + '" is inactive/deactivated.');
+        err.code = 'INACTIVE_REFERENCE';
+        throw err;
+      }
+      return byId;
+    }
 
     // Clean format
     const cleaned = str.replace(/[\s-]/g, '').toUpperCase();
@@ -152,7 +159,14 @@ const EnquiryModule = {
 
     const allVehicles = SheetRepo.getAllRows('vehicles', false);
     const existing = allVehicles.find((v) => v.vehicleNumber === cleaned);
-    if (existing) return existing;
+    if (existing) {
+      if (!SheetRepo.isRowActive(existing)) {
+        const err = new Error('Referenced vehicle "' + existing.vehicleNumber + '" is inactive/deactivated.');
+        err.code = 'INACTIVE_REFERENCE';
+        throw err;
+      }
+      return existing;
+    }
 
     // Auto-create new vehicle
     const newVehicle = {
@@ -176,14 +190,28 @@ const EnquiryModule = {
 
     // Check if ID
     const byId = SheetRepo.getRowById('drivers', str);
-    if (byId) return byId;
+    if (byId) {
+      if (!SheetRepo.isRowActive(byId)) {
+        const err = new Error('Referenced driver ID "' + byId.id + '" is inactive/deactivated.');
+        err.code = 'INACTIVE_REFERENCE';
+        throw err;
+      }
+      return byId;
+    }
 
     const phoneStr = phoneInput ? String(phoneInput).replace(/[\s-]/g, '') : str.replace(/[\s-]/g, '');
     const phoneRegex = /^[6-9]\d{9}$/;
 
     const allDrivers = SheetRepo.getAllRows('drivers', false);
     const existing = allDrivers.find((d) => d.phone === phoneStr || d.name.toLowerCase() === str.toLowerCase());
-    if (existing) return existing;
+    if (existing) {
+      if (!SheetRepo.isRowActive(existing)) {
+        const err = new Error('Referenced driver "' + existing.name + '" is inactive/deactivated.');
+        err.code = 'INACTIVE_REFERENCE';
+        throw err;
+      }
+      return existing;
+    }
 
     if (!phoneRegex.test(phoneStr)) {
       throw new Error('Invalid driver phone number: "' + phoneStr + '". Must be a valid 10-digit Indian mobile number.');
@@ -278,11 +306,12 @@ const EnquiryModule = {
       throw new Error('Loading Type must be one of: "Import", "Export", "Empty", "Offload", "Flattrack".');
     }
 
-    // Verify company and client existence
-    const company = SheetRepo.getRowById('companies', data.companyId);
-    if (!company) throw new Error('Referenced company ID "' + data.companyId + '" does not exist.');
-    const client = SheetRepo.getRowById('clients', data.clientId);
-    if (!client) throw new Error('Referenced client ID "' + data.clientId + '" does not exist.');
+    // Verify authoritative active company, client, and optional vendor references before any writes
+    const company = SheetRepo.assertActiveReference('companies', data.companyId, 'company');
+    const client = SheetRepo.assertActiveReference('clients', data.clientId, 'client');
+    if (data.vendorId) {
+      SheetRepo.assertActiveReference('vendors', data.vendorId, 'vendor');
+    }
 
     // 2. Resolve assets (find-or-create)
     const vehicleObj = this._resolveVehicle(data.vehicleNumber || data.vehicleId, data.vendorId, session.userId);
@@ -291,7 +320,7 @@ const EnquiryModule = {
 
     // 3. Acquire lock and generate sequential numbers
     const { enquiryNumber, transactionNumber, invoiceNumber } = this._getNextNumbers();
-    const enquiryId = 'ENQ-' + enquiryNumber;
+    const enquiryId = data._preparedId ? String(data._preparedId) : ('ENQ-' + enquiryNumber);
 
     const now = new Date();
     const dateFormatted = Utilities.formatDate(now, 'Asia/Kolkata', 'dd-MM-yyyy');
@@ -370,17 +399,9 @@ const EnquiryModule = {
       };
       insertedMovement = SheetRepo.insertRow('movements', movementRecord, session.userId);
     } catch (err) {
-      // Compensatory Rollback: Delete the enquiry row just created
+      // Compensatory Rollback: Delete the enquiry row just created under ScriptLock
       try {
-        const enqSheet = SheetRepo.getSheet('enquiries');
-        const lastRow = enqSheet.getLastRow();
-        const dataVals = enqSheet.getRange(1, 1, lastRow, 1).getValues();
-        for (let r = dataVals.length - 1; r >= 1; r--) {
-          if (String(dataVals[r][0]) === String(enquiryId)) {
-            enqSheet.deleteRow(r + 1);
-            break;
-          }
-        }
+        SheetRepo.hardDeleteRow('enquiries', enquiryId);
       } catch (rollbackErr) {
         Logger.log('Critical: Compensatory rollback failed: ' + rollbackErr.message);
       }
@@ -414,11 +435,283 @@ const EnquiryModule = {
   },
 
   /**
+   * Helpers for deterministic cursor pagination in enquiry.list
+   */
+  _getSortKey(record, sortField) {
+    if (sortField === 'enquiryNumber') {
+      return parseInt(String(record.enquiryNumber || record.id || '').replace(/\D/g, ''), 10) || 0;
+    }
+    if (sortField === 'freightAmount') {
+      return Number(record.freightAmount) || 0;
+    }
+    if (sortField === 'date' || sortField === 'createdAt' || sortField === 'updatedAt') {
+      return this._parseTime(record[sortField]) || 0;
+    }
+    return String(record[sortField] !== undefined && record[sortField] !== null ? record[sortField] : '');
+  },
+
+  _compareForSort(a, b, sortField, sortOrderDir) {
+    const keyA = this._getSortKey(a, sortField);
+    const keyB = this._getSortKey(b, sortField);
+    let cmp = 0;
+    if (typeof keyA === 'number' && typeof keyB === 'number') {
+      cmp = keyA - keyB;
+    } else {
+      cmp = String(keyA).localeCompare(String(keyB));
+    }
+    if (cmp !== 0) return cmp * sortOrderDir;
+    // Mandatory stable tie-breaker on unique enquiry ID
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  },
+
+  _encodeCursor(obj) {
+    const json = JSON.stringify(obj);
+    if (typeof Utilities !== 'undefined' && Utilities.base64EncodeWebSafe) {
+      return Utilities.base64EncodeWebSafe(json).replace(/=+$/, '');
+    }
+    return Buffer.from(json, 'utf8').toString('base64url');
+  },
+
+  _computeFilterHash(filters, search) {
+    const canonical = JSON.stringify({
+      search: search || '',
+      companyId: filters.companyId || '',
+      clientId: filters.clientId || '',
+      stage: filters.stage || '',
+      stages: Array.isArray(filters.stages) ? filters.stages : [],
+      vendorId: filters.vendorId || '',
+      loadingType: filters.loadingType || '',
+      movementStatus: filters.movementStatus || '',
+      shippingStatus: filters.shippingStatus || '',
+      dateFromMs: filters.dateFromMs || 0,
+      dateToMs: filters.dateToMs || 0,
+    });
+    let h = 2166136261;
+    for (let i = 0; i < canonical.length; i++) {
+      h ^= canonical.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+  },
+
+  _decodeAndValidateCursor(cursorStr, sortField, sortOrder, expectedFilterHash) {
+    if (typeof cursorStr !== 'string' || cursorStr.trim() === '' || cursorStr.length > 512) {
+      const err = new Error('INVALID_CURSOR: Pagination cursor must be a valid non-empty token.');
+      err.code = 'INVALID_CURSOR';
+      throw err;
+    }
+    let decoded;
+    try {
+      let jsonStr;
+      if (typeof Utilities !== 'undefined' && Utilities.base64DecodeWebSafe) {
+        const padded = cursorStr + '==='.slice((cursorStr.length + 3) % 4);
+        const bytes = Utilities.base64DecodeWebSafe(padded);
+        jsonStr = Utilities.newBlob(bytes).getDataAsString('UTF-8');
+      } else {
+        jsonStr = Buffer.from(cursorStr, 'base64url').toString('utf8');
+      }
+      decoded = JSON.parse(jsonStr);
+    } catch (e) {
+      const err = new Error('INVALID_CURSOR: Malformed pagination cursor.');
+      err.code = 'INVALID_CURSOR';
+      throw err;
+    }
+    if (
+      !decoded ||
+      decoded.v !== 1 ||
+      decoded.sortField !== sortField ||
+      decoded.sortOrder !== sortOrder ||
+      decoded.filterHash !== expectedFilterHash ||
+      typeof decoded.lastId !== 'string' ||
+      decoded.lastId.trim() === '' ||
+      decoded.lastSortValue === undefined
+    ) {
+      const err = new Error('INVALID_CURSOR: Cursor parameters do not match active sort or filter configuration.');
+      err.code = 'INVALID_CURSOR';
+      throw err;
+    }
+    return decoded;
+  },
+
+  _isStrictlyAfterCursor(record, cursorObj, sortField, sortOrderDir) {
+    const key = this._getSortKey(record, sortField);
+    const cursorVal = cursorObj.lastSortValue;
+    let cmp = 0;
+    if (typeof key === 'number' && typeof cursorVal === 'number') {
+      cmp = key - cursorVal;
+    } else {
+      cmp = String(key).localeCompare(String(cursorVal));
+    }
+    if (cmp !== 0) return (cmp * sortOrderDir) > 0;
+    return String(record.id || '').localeCompare(cursorObj.lastId) > 0;
+  },
+
+  _matchesEnquiryFilters(e, filters, movMap) {
+    if (filters.companyId && e.companyId !== filters.companyId) return false;
+    if (filters.clientId && e.clientId !== filters.clientId) return false;
+    if (filters.stage && e.stage !== filters.stage) return false;
+    if (filters.stages && Array.isArray(filters.stages) && !filters.stages.includes(e.stage)) return false;
+    if (filters.vendorId && e.vendorId !== filters.vendorId) return false;
+    if (filters.loadingType && e.loadingType !== filters.loadingType) return false;
+
+    if (filters.movementStatus || filters.shippingStatus) {
+      const mov = movMap ? movMap.get(e.id) : null;
+      if (filters.movementStatus && (!mov || mov.movementStatus !== filters.movementStatus)) return false;
+      if (filters.shippingStatus && (!mov || mov.shippingStatus !== filters.shippingStatus)) return false;
+    }
+
+    if (filters.dateFromMs) {
+      const enqDateMs = this._parseTime(e.date || e.createdAt);
+      if (enqDateMs && enqDateMs < filters.dateFromMs) return false;
+    }
+    if (filters.dateToMs) {
+      const enqDateMs = this._parseTime(e.date || e.createdAt);
+      if (enqDateMs && enqDateMs > (filters.dateToMs + 86399999)) return false;
+    }
+    return true;
+  },
+
+  /**
+   * Physical-order-independent selective-column scan across the full enquiries sheet.
+   * Reads only required key/filter/sort columns across all rows (no unsafe bottom-only early stop),
+   * then re-resolves full row details by stable ID for the selected page only.
+   */
+  _scanEnquiriesSelectiveColumns(sortField, filters, search) {
+    if (typeof SheetRepo.getSheet !== 'function') return null;
+    const sheet = SheetRepo.getSheet('enquiries');
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) {
+      return {
+        sheet: null,
+        headers: [],
+        records: [],
+        rowsRead: 0,
+        totalSheetRows: 0,
+        cellsRead: 0,
+        totalCellsInSheet: 0,
+        columnsRead: 0,
+        totalColumns: lastCol,
+      };
+    }
+
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    const colIndex = {};
+    for (let c = 0; c < headers.length; c++) {
+      if (headers[c]) colIndex[String(headers[c])] = c + 1; // 1-based sheet column
+    }
+
+    const requiredCols = ['id', 'deletedAt', sortField];
+    if (sortField === 'enquiryNumber') requiredCols.push('enquiryNumber');
+    if (filters.companyId) requiredCols.push('companyId');
+    if (filters.clientId) requiredCols.push('clientId');
+    if (filters.stage || filters.stages) requiredCols.push('stage');
+    if (filters.vendorId) requiredCols.push('vendorId');
+    if (filters.loadingType) requiredCols.push('loadingType');
+    if (filters.dateFromMs || filters.dateToMs) {
+      requiredCols.push('date', 'createdAt');
+    }
+    if (search) {
+      requiredCols.push('enquiryNumber', 'transactionNumber', 'sealNumber', 'vehicleId', 'driverId', 'containerId', 'companyId', 'clientId');
+    }
+
+    const colSet = new Set();
+    for (let i = 0; i < requiredCols.length; i++) {
+      const idx = colIndex[requiredCols[i]];
+      if (idx) colSet.add(idx);
+    }
+    const sortedCols = Array.from(colSet).sort((a, b) => a - b);
+    if (sortedCols.length === 0) {
+      for (let c = 1; c <= lastCol; c++) sortedCols.push(c);
+    }
+
+    // Group adjacent required columns into minimal contiguous column spans
+    const spans = [];
+    for (let i = 0; i < sortedCols.length; i++) {
+      const col = sortedCols[i];
+      if (spans.length === 0 || col !== spans[spans.length - 1].end + 1) {
+        spans.push({ start: col, end: col });
+      } else {
+        spans[spans.length - 1].end = col;
+      }
+    }
+
+    const numRows = lastRow - 1;
+    const records = new Array(numRows);
+    for (let r = 0; r < numRows; r++) {
+      records[r] = { _scanRowNumber: r + 2 };
+    }
+
+    let columnsRead = 0;
+    for (let s = 0; s < spans.length; s++) {
+      const sp = spans[s];
+      const width = sp.end - sp.start + 1;
+      columnsRead += width;
+      const values = sheet.getRange(2, sp.start, numRows, width).getValues();
+      const spanHeaders = headers.slice(sp.start - 1, sp.end);
+      for (let r = 0; r < numRows; r++) {
+        const rowData = values[r];
+        for (let c = 0; c < spanHeaders.length; c++) {
+          if (spanHeaders[c]) records[r][spanHeaders[c]] = rowData[c];
+        }
+      }
+    }
+
+    const activeRecords = [];
+    for (let r = 0; r < numRows; r++) {
+      if (!records[r].deletedAt) {
+        activeRecords.push(records[r]);
+      }
+    }
+
+    return {
+      sheet,
+      headers,
+      records: activeRecords,
+      rowsRead: numRows,
+      totalSheetRows: numRows,
+      cellsRead: numRows * columnsRead,
+      totalCellsInSheet: numRows * lastCol,
+      columnsRead,
+      totalColumns: lastCol,
+    };
+  },
+
+  _resolveFullPageByStableIds(scanResult, selectedKeyItems) {
+    if (!selectedKeyItems || selectedKeyItems.length === 0) return { items: [], staleDetected: false };
+    const sheet = scanResult.sheet;
+    const headers = scanResult.headers;
+    const lastCol = scanResult.totalColumns;
+    const idIdx = headers.indexOf('id');
+    const delIdx = headers.indexOf('deletedAt');
+    const fullItems = [];
+    let staleDetected = false;
+
+    for (let i = 0; i < selectedKeyItems.length; i++) {
+      const expected = selectedKeyItems[i];
+      const rowNum = expected._scanRowNumber;
+      const rowVals = sheet.getRange(rowNum, 1, 1, lastCol).getValues()[0];
+      if (!rowVals || (idIdx !== -1 && String(rowVals[idIdx]) !== String(expected.id)) || (delIdx !== -1 && rowVals[delIdx])) {
+        staleDetected = true;
+        break;
+      }
+      const fullRec = { _rowNumber: rowNum };
+      for (let c = 0; c < headers.length; c++) {
+        if (headers[c]) fullRec[headers[c]] = rowVals[c];
+      }
+      fullItems.push(fullRec);
+    }
+
+    return { items: fullItems, staleDetected };
+  },
+
+  /**
    * Action: "enquiry.list"
-   * Reads all enquiries and movements in batched calls; filters and sorts in-memory.
+   * Physical-order-independent deterministic cursor pagination with selective-column scan.
    */
   list(params, sessionToken) {
     requireSession(sessionToken);
+    const t0 = Date.now();
 
     const search = String(params?.search || '').trim().toLowerCase();
     const companyId = params?.companyId;
@@ -429,106 +722,182 @@ const EnquiryModule = {
     const loadingType = params?.loadingType;
     const movementStatus = params?.movementStatus;
     const shippingStatus = params?.shippingStatus;
+    const isExportAll = params?.exportAll === true || params?.exportAll === 'true';
+    const maxLimit = isExportAll ? 3000 : 100;
     const page = Math.max(1, parseInt(params?.page || '1', 10));
-    const limit = Math.min(100, Math.max(1, parseInt(params?.limit || '20', 10)));
+    const limit = Math.min(maxLimit, Math.max(1, parseInt(params?.limit || '20', 10)));
+
+    const ALLOWED_SORT_FIELDS = ['enquiryNumber', 'id', 'date', 'createdAt', 'updatedAt', 'freightAmount', 'stage', 'loadingType', 'companyId', 'clientId'];
     const sortField = params?.sortField || 'enquiryNumber';
-    const sortOrder = params?.sortOrder === 'asc' ? 1 : -1; // default newest first
+    if (!ALLOWED_SORT_FIELDS.includes(sortField)) {
+      throw new Error('Invalid sortField: "' + sortField + '"');
+    }
+    const sortOrderStr = params?.sortOrder === 'asc' ? 'asc' : 'desc';
+    const sortOrderDir = sortOrderStr === 'asc' ? 1 : -1;
 
     const dateFromMs = params?.dateFrom ? this._parseTime(params.dateFrom) : null;
     const dateToMs = params?.dateTo ? this._parseTime(params.dateTo) : null;
+    const filters = {
+      companyId, clientId, stage, stages, vendorId, loadingType,
+      movementStatus, shippingStatus, dateFromMs, dateToMs,
+    };
+    const filterHash = this._computeFilterHash(filters, search);
 
-    // Batched single reads
-    const enquiries = SheetRepo.getAllRows('enquiries', false);
-    const movements = SheetRepo.getAllRows('movements', false);
-    const vehicles = SheetRepo.getAllRows('vehicles', true);
-    const drivers = SheetRepo.getAllRows('drivers', true);
-    const containers = SheetRepo.getAllRows('containers', true);
-    const companies = SheetRepo.getAllRows('companies', true);
-    const clients = SheetRepo.getAllRows('clients', true);
+    let cursorObj = null;
+    if (params?.cursor !== undefined && params?.cursor !== null && String(params.cursor).trim() !== '') {
+      cursorObj = this._decodeAndValidateCursor(String(params.cursor).trim(), sortField, sortOrderStr, filterHash);
+    }
 
-    const movMap = new Map();
-    movements.forEach((m) => movMap.set(m.enquiryId, m));
+    let enquiriesRowsRead = 0;
+    let totalSheetRows = 0;
+    let cellsRead = 0;
+    let totalCellsInSheet = 0;
+    let columnsRead = 0;
+    let totalColumns = 0;
+    let total = 0;
+    let hasMore = false;
+    let pageRawItems = [];
 
-    const vehMap = new Map();
-    vehicles.forEach((v) => vehMap.set(v.id, v.vehicleNumber));
+    let movMap = null;
+    let vehMap = null;
+    let drvMap = null;
+    let conMap = null;
+    let cmpMap = null;
+    let cliMap = null;
 
-    const drvMap = new Map();
-    drivers.forEach((d) => drvMap.set(d.id, d.name + ' (' + d.phone + ')'));
+    const loadLookupMaps = () => {
+      if (movMap) return;
+      const movements = SheetRepo.getAllRows('movements', false);
+      const vehicles = SheetRepo.getAllRows('vehicles', true);
+      const drivers = SheetRepo.getAllRows('drivers', true);
+      const containers = SheetRepo.getAllRows('containers', true);
+      const companies = SheetRepo.getAllRows('companies', true);
+      const clients = SheetRepo.getAllRows('clients', true);
 
-    const conMap = new Map();
-    containers.forEach((c) => conMap.set(c.id, c.containerNumber));
+      movMap = new Map();
+      movements.forEach((m) => movMap.set(m.enquiryId, m));
+      vehMap = new Map();
+      vehicles.forEach((v) => vehMap.set(v.id, v.vehicleNumber));
+      drvMap = new Map();
+      drivers.forEach((d) => drvMap.set(d.id, d.name + ' (' + d.phone + ')'));
+      conMap = new Map();
+      containers.forEach((c) => conMap.set(c.id, c.containerNumber));
+      cmpMap = new Map();
+      companies.forEach((c) => cmpMap.set(c.id, c.name));
+      cliMap = new Map();
+      clients.forEach((c) => cliMap.set(c.id, c.name));
+    };
 
-    const cmpMap = new Map();
-    companies.forEach((c) => cmpMap.set(c.id, c.name));
-
-    const cliMap = new Map();
-    clients.forEach((c) => cliMap.set(c.id, c.name));
-
-    let filtered = enquiries.filter((e) => {
-      const mov = movMap.get(e.id);
-
-      if (companyId && e.companyId !== companyId) return false;
-      if (clientId && e.clientId !== clientId) return false;
-      if (stage && e.stage !== stage) return false;
-      if (stages && Array.isArray(stages) && !stages.includes(e.stage)) return false;
-      if (vendorId && e.vendorId !== vendorId) return false;
-      if (loadingType && e.loadingType !== loadingType) return false;
-      if (movementStatus && mov && mov.movementStatus !== movementStatus) return false;
-      if (shippingStatus && mov && mov.shippingStatus !== shippingStatus) return false;
-
-      if (dateFromMs) {
-        const enqDateMs = this._parseTime(e.date || e.createdAt);
-        if (enqDateMs && enqDateMs < dateFromMs) return false;
+    const filterAndSort = (allActiveRows) => {
+      if (search || movementStatus || shippingStatus) {
+        loadLookupMaps();
       }
-      if (dateToMs) {
-        const enqDateMs = this._parseTime(e.date || e.createdAt);
-        if (enqDateMs && enqDateMs > (dateToMs + 86399999)) return false;
-      }
+      const filtered = allActiveRows.filter((e) => {
+        if (!this._matchesEnquiryFilters(e, filters, movMap)) return false;
+        if (search) {
+          const vehNum = (vehMap.get(e.vehicleId) || '').toLowerCase();
+          const drvName = (drvMap.get(e.driverId) || '').toLowerCase();
+          const conNum = (conMap.get(e.containerId) || '').toLowerCase();
+          const cmpName = (cmpMap.get(e.companyId) || '').toLowerCase();
+          const cliName = (cliMap.get(e.clientId) || '').toLowerCase();
 
-      if (search) {
-        const vehNum = (vehMap.get(e.vehicleId) || '').toLowerCase();
-        const drvName = (drvMap.get(e.driverId) || '').toLowerCase();
-        const conNum = (conMap.get(e.containerId) || '').toLowerCase();
-        const cmpName = (cmpMap.get(e.companyId) || '').toLowerCase();
-        const cliName = (cliMap.get(e.clientId) || '').toLowerCase();
+          const match =
+            String(e.enquiryNumber).includes(search) ||
+            String(e.transactionNumber).toLowerCase().includes(search) ||
+            String(e.sealNumber).toLowerCase().includes(search) ||
+            vehNum.includes(search) ||
+            drvName.includes(search) ||
+            conNum.includes(search) ||
+            cmpName.includes(search) ||
+            cliName.includes(search);
 
-        const match =
-          String(e.enquiryNumber).includes(search) ||
-          String(e.transactionNumber).toLowerCase().includes(search) ||
-          String(e.sealNumber).toLowerCase().includes(search) ||
-          vehNum.includes(search) ||
-          drvName.includes(search) ||
-          conNum.includes(search) ||
-          cmpName.includes(search) ||
-          cliName.includes(search);
-
-        if (!match) return false;
-      }
-
-      return true;
-    });
-
-    // Sort
-    filtered.sort((a, b) => {
-      let valA = a[sortField] !== undefined ? a[sortField] : '';
-      let valB = b[sortField] !== undefined ? b[sortField] : '';
-
-      if (sortField === 'enquiryNumber' || sortField === 'id') {
-        const numA = parseInt(String(valA).replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(valB).replace(/\D/g, ''), 10) || 0;
-        if (numA !== numB) {
-          return (numA - numB) * sortOrder;
+          if (!match) return false;
         }
-      }
-      if (typeof valA === 'string') {
-        return valA.localeCompare(String(valB)) * sortOrder;
-      }
-      return (valA > valB ? 1 : valA < valB ? -1 : 0) * sortOrder;
-    });
+        return true;
+      });
+      filtered.sort((a, b) => this._compareForSort(a, b, sortField, sortOrderDir));
+      return filtered;
+    };
 
-    const total = filtered.length;
-    const startIndex = (page - 1) * limit;
-    const pageItems = filtered.slice(startIndex, startIndex + limit).map((e) => {
+    const MAX_RETRIES = 1;
+    let selectiveScanUsed = false;
+
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const scanRes = this._scanEnquiriesSelectiveColumns(sortField, filters, search);
+      if (scanRes && !isExportAll) {
+        selectiveScanUsed = true;
+        enquiriesRowsRead = scanRes.rowsRead;
+        totalSheetRows = scanRes.totalSheetRows;
+        cellsRead = scanRes.cellsRead;
+        totalCellsInSheet = scanRes.totalCellsInSheet;
+        columnsRead = scanRes.columnsRead;
+        totalColumns = scanRes.totalColumns;
+
+        const sorted = filterAndSort(scanRes.records);
+        total = sorted.length;
+
+        let selectedKeys;
+        if (cursorObj) {
+          const afterCursor = sorted.filter((e) => this._isStrictlyAfterCursor(e, cursorObj, sortField, sortOrderDir));
+          hasMore = afterCursor.length > limit;
+          selectedKeys = afterCursor.slice(0, limit);
+        } else {
+          const startIndex = (page - 1) * limit;
+          hasMore = startIndex + limit < sorted.length;
+          selectedKeys = sorted.slice(startIndex, startIndex + limit);
+        }
+
+        if (selectedKeys.length === 0 || !scanRes.sheet) {
+          pageRawItems = [];
+          break;
+        }
+
+        const resolved = this._resolveFullPageByStableIds(scanRes, selectedKeys);
+        if (!resolved.staleDetected) {
+          pageRawItems = resolved.items;
+          break;
+        }
+        // Bounded 1-retry fallback if a row shifted/changed between selective scan & full-row fetch
+        if (attempt === MAX_RETRIES) {
+          const fallbackRows = SheetRepo.getAllRows('enquiries', false);
+          enquiriesRowsRead = fallbackRows.length;
+          const fallbackSorted = filterAndSort(fallbackRows);
+          total = fallbackSorted.length;
+          if (cursorObj) {
+            const after = fallbackSorted.filter((e) => this._isStrictlyAfterCursor(e, cursorObj, sortField, sortOrderDir));
+            hasMore = after.length > limit;
+            pageRawItems = after.slice(0, limit);
+          } else {
+            const sIdx = (page - 1) * limit;
+            hasMore = sIdx + limit < fallbackSorted.length;
+            pageRawItems = fallbackSorted.slice(sIdx, sIdx + limit);
+          }
+          break;
+        }
+      } else {
+        const enquiries = SheetRepo.getAllRows('enquiries', false);
+        enquiriesRowsRead = enquiries.length;
+        totalSheetRows = enquiries.length;
+        const sorted = filterAndSort(enquiries);
+        total = sorted.length;
+        if (cursorObj) {
+          const afterCursor = sorted.filter((e) => this._isStrictlyAfterCursor(e, cursorObj, sortField, sortOrderDir));
+          hasMore = afterCursor.length > limit;
+          pageRawItems = afterCursor.slice(0, limit);
+        } else {
+          const startIndex = (page - 1) * limit;
+          hasMore = startIndex + limit < sorted.length;
+          pageRawItems = sorted.slice(startIndex, startIndex + limit);
+        }
+        break;
+      }
+    }
+
+    if (pageRawItems.length > 0) {
+      loadLookupMaps();
+    }
+
+    const pageItems = pageRawItems.map((e) => {
       const mov = movMap.get(e.id) || null;
       let parsedCustomCharges = [];
       if (Array.isArray(e.customCharges)) {
@@ -549,11 +918,39 @@ const EnquiryModule = {
       };
     });
 
+    let nextCursor = null;
+    if (hasMore && pageItems.length > 0) {
+      const lastItem = pageItems[pageItems.length - 1];
+      nextCursor = this._encodeCursor({
+        v: 1,
+        sortField,
+        sortOrder: sortOrderStr,
+        filterHash,
+        lastSortValue: this._getSortKey(lastItem, sortField),
+        lastId: String(lastItem.id),
+      });
+    }
+
     return {
       items: pageItems,
       total,
       page,
       limit,
+      nextCursor,
+      hasMore,
+      sortField,
+      sortOrder: sortOrderStr,
+      _perf: {
+        enquiriesRowsRead,
+        totalSheetRows,
+        cellsRead,
+        totalCellsInSheet,
+        columnsRead,
+        totalColumns,
+        selectiveScanUsed,
+        boundedRead: false,
+        durationMs: Date.now() - t0,
+      },
     };
   },
 
@@ -621,6 +1018,7 @@ const EnquiryModule = {
       parsedCustomCharges = enquiry.customCharges;
     } else if (typeof enquiry.customCharges === 'string' && enquiry.customCharges.trim().startsWith('[')) {
       try { parsedCustomCharges = JSON.parse(enquiry.customCharges); } catch (err) {}
+    }
     let parsedContainers = [];
     if (Array.isArray(enquiry.containers)) {
       parsedContainers = enquiry.containers;
@@ -678,6 +1076,11 @@ const EnquiryModule = {
       patch.containers = Array.isArray(patch.containers) ? JSON.stringify(patch.containers) : (patch.containers || '');
     }
 
+    // Validate authoritative active master references before resolving/updating assets
+    if (patch.companyId) SheetRepo.assertActiveReference('companies', patch.companyId, 'company');
+    if (patch.clientId) SheetRepo.assertActiveReference('clients', patch.clientId, 'client');
+    if (patch.vendorId) SheetRepo.assertActiveReference('vendors', patch.vendorId, 'vendor');
+
     // Resolve assets if changed
     if (patch.vehicleNumber) {
       const v = this._resolveVehicle(patch.vehicleNumber, patch.vendorId || oldRecord.vendorId, session.userId);
@@ -692,7 +1095,7 @@ const EnquiryModule = {
       if (c) patch.containerId = c.id;
     }
 
-    const updated = SheetRepo.updateRow('enquiries', id, patch, session.userId);
+    const updated = SheetRepo.updateRow('enquiries', id, patch, session.userId, { requireOcc: true });
     writeAuditLog('enquiries', id, 'UPDATE', oldRecord, updated, session.userId);
 
     // Auto-Sync Enquiry Expenses (Rule D8)
@@ -707,18 +1110,37 @@ const EnquiryModule = {
    * Action: "enquiry.delete"
    * Soft delete; blocked if enquiry is attached to a processed bill.
    */
-  delete(id, sessionToken) {
+  delete(id, sessionToken, opts) {
     const session = requireSession(sessionToken);
     if (!id) throw new Error('Enquiry ID is required.');
 
     const enquiry = SheetRepo.getRowById('enquiries', id);
-    if (!enquiry) throw new Error('Enquiry not found with ID: "' + id + '"');
-
-    if (enquiry.billId) {
-      throw new Error('Cannot delete enquiry "' + id + '": It is already linked to bill ID "' + enquiry.billId + '".');
+    if (!enquiry || enquiry.deletedAt) {
+      throw new Error('Enquiry not found with ID: "' + id + '"');
     }
 
-    SheetRepo.softDeleteRow('enquiries', id, session.userId);
+    if (enquiry.billId) {
+      const err = new Error('DEPENDENCY_CONFLICT: Cannot delete enquiry "' + id + '" because it is linked to bill "' + enquiry.billId + '".');
+      err.code = 'DEPENDENCY_CONFLICT';
+      throw err;
+    }
+
+    const billItems = SheetRepo.getAllRows('bill_items', false).filter((it) => it.enquiryId === id);
+    if (billItems.length > 0) {
+      const err = new Error('DEPENDENCY_CONFLICT: Cannot delete enquiry "' + id + '" because it has linked bill items.');
+      err.code = 'DEPENDENCY_CONFLICT';
+      throw err;
+    }
+
+    const expectedUpdatedAt = opts && opts.expectedUpdatedAt !== undefined ? opts.expectedUpdatedAt : undefined;
+    if (expectedUpdatedAt !== undefined) {
+      SheetRepo.updateRow('enquiries', id, { deletedAt: new Date().toISOString() }, session.userId, {
+        requireOcc: true,
+        expectedUpdatedAt: expectedUpdatedAt,
+      });
+    } else {
+      SheetRepo.softDeleteRow('enquiries', id, session.userId);
+    }
 
     if (typeof TrashbinModule !== 'undefined' && TrashbinModule.recordDeletion) {
       TrashbinModule.recordDeletion('daily-report', Object.assign({}, enquiry, { deletedAt: new Date().toISOString() }), session.userId);
@@ -726,7 +1148,7 @@ const EnquiryModule = {
 
     writeAuditLog('enquiries', id, 'DELETE', enquiry, { deletedAt: new Date().toISOString() }, session.userId);
 
-    // Clean up linked auto-synced expenses (Rule D8)
+    // Clean up linked auto-synced expenses only (Rule D8: never deletes MANUAL expenses)
     if (typeof ExpensesModule !== 'undefined' && ExpensesModule.deleteEnquiryExpenses) {
       ExpensesModule.deleteEnquiryExpenses(id, session.userId);
     }
@@ -780,7 +1202,10 @@ const EnquiryModule = {
       merged.shippingStatus = 'IN_PROGRESS';
     }
 
-    const updated = SheetRepo.updateRow('movements', currentMov.id, merged, session.userId);
+    const updated = SheetRepo.updateRow('movements', currentMov.id, merged, session.userId, {
+      requireOcc: true,
+      expectedUpdatedAt: movementData.expectedUpdatedAt,
+    });
     writeAuditLog('movements', currentMov.id, 'UPDATE_MOVEMENT', currentMov, updated, session.userId);
 
     return updated;

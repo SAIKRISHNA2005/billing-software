@@ -104,18 +104,31 @@ const ExpensesModule = {
       // Resolve vehicle identifier
       const vehicleId = enquiry.vehicleId || '';
 
-      // 1. Diesel Sync
-      const dieselAmt = parseFloat(enquiry.dieselAmount) || 0;
+      // 1. Diesel Sync (Phase 8: integer paise, manual adjustment protection, diesel-zero -> ZEROED)
+      const dieselPaise = FinanceUtils.parseOptionalStoredToPaise(enquiry.dieselAmount, { allowNegative: false });
+      const dieselAmt = FinanceUtils.paiseToRupeesNumber(dieselPaise);
+      const manualDieselOverride = allExpenses.find(
+        (e) => e.enquiryId === enqId && e.category === 'Diesel' && String(e.source || '').toUpperCase() === 'MANUAL'
+      );
       const existingDiesel = allExpenses.find(
         (e) => e.enquiryId === enqId && e.category === 'Diesel' && e.source === 'ENQUIRY'
       );
 
-      if (dieselAmt > 0) {
+      if (manualDieselOverride) {
+        AuditModule.log({
+          action: 'loadingExpense.autoSyncSkippedManual',
+          entity: 'loading_expenses',
+          entityId: manualDieselOverride.id,
+          details: { enquiryId: enqId, category: 'Diesel', reason: 'Manual adjustment preserved' },
+          userId: sessionUserId,
+        });
+      } else if (dieselPaise > 0) {
         if (existingDiesel) {
           SheetRepo.updateRow('loading_expenses', existingDiesel.id, {
             amount: dieselAmt,
             expenseDate: dateStr,
             vehicleId: vehicleId,
+            status: 'ACTIVE',
             description: 'Auto-synced from Enquiry ' + (enquiry.enquiryNumber || enquiry.id),
             updatedAt: now,
           }, sessionUserId);
@@ -130,22 +143,49 @@ const ExpensesModule = {
             enquiryId: enqId,
             vehicleId: vehicleId,
             source: 'ENQUIRY',
+            status: 'ACTIVE',
             createdAt: now,
             updatedAt: now,
           }, sessionUserId);
         }
       } else if (existingDiesel) {
-        // Amount reduced to 0 or removed -> soft delete the auto-synced row
-        SheetRepo.deleteRow('loading_expenses', existingDiesel.id, sessionUserId);
+        // Confirmed Phase 8 Diesel-Zero Business Rule:
+        // Do NOT delete the row; preserve history with amount = 0 and status = 'ZEROED'.
+        SheetRepo.updateRow('loading_expenses', existingDiesel.id, {
+          amount: 0,
+          status: 'ZEROED',
+          expenseDate: dateStr,
+          vehicleId: vehicleId,
+          updatedAt: now,
+        }, sessionUserId);
+        AuditModule.log({
+          action: 'loadingExpense.dieselZeroed',
+          entity: 'loading_expenses',
+          entityId: existingDiesel.id,
+          details: { enquiryId: enqId, previousAmount: existingDiesel.amount, newAmount: 0, status: 'ZEROED' },
+          userId: sessionUserId,
+        });
       }
 
       // 2. Halting Sync
-      const haltingAmt = parseFloat(enquiry.haltingAmount) || 0;
+      const haltingPaise = FinanceUtils.parseOptionalStoredToPaise(enquiry.haltingAmount, { allowNegative: false });
+      const haltingAmt = FinanceUtils.paiseToRupeesNumber(haltingPaise);
+      const manualHaltingOverride = allExpenses.find(
+        (e) => e.enquiryId === enqId && e.category === 'Halting' && String(e.source || '').toUpperCase() === 'MANUAL'
+      );
       const existingHalting = allExpenses.find(
         (e) => e.enquiryId === enqId && e.category === 'Halting' && e.source === 'ENQUIRY'
       );
 
-      if (haltingAmt > 0) {
+      if (manualHaltingOverride) {
+        AuditModule.log({
+          action: 'loadingExpense.autoSyncSkippedManual',
+          entity: 'loading_expenses',
+          entityId: manualHaltingOverride.id,
+          details: { enquiryId: enqId, category: 'Halting', reason: 'Manual adjustment preserved' },
+          userId: sessionUserId,
+        });
+      } else if (haltingPaise > 0) {
         const haltingDesc =
           'Auto-synced from Enquiry ' +
           (enquiry.enquiryNumber || enquiry.id) +
@@ -156,6 +196,7 @@ const ExpensesModule = {
             amount: haltingAmt,
             expenseDate: dateStr,
             vehicleId: vehicleId,
+            status: 'ACTIVE',
             description: haltingDesc,
             updatedAt: now,
           }, sessionUserId);
@@ -170,12 +211,13 @@ const ExpensesModule = {
             enquiryId: enqId,
             vehicleId: vehicleId,
             source: 'ENQUIRY',
+            status: 'ACTIVE',
             createdAt: now,
             updatedAt: now,
           }, sessionUserId);
         }
       } else if (existingHalting) {
-        // Amount reduced to 0 or removed -> soft delete the auto-synced row
+        // Amount reduced to 0 or removed -> soft delete the auto-synced halting row
         SheetRepo.deleteRow('loading_expenses', existingHalting.id, sessionUserId);
       }
     } catch (e) {
@@ -278,18 +320,24 @@ const ExpensesModule = {
       return true;
     });
 
-    // 2. Calculate summary totals before pagination
-    let totalAmount = 0;
-    const categoryBreakdown = {};
+    // 2. Calculate summary totals before pagination (integer paise)
+    let totalPaise = 0;
+    const categoryPaise = {};
     this.LOADING_CATEGORIES.forEach((cat) => {
-      categoryBreakdown[cat] = 0;
+      categoryPaise[cat] = 0;
     });
 
     filtered.forEach((exp) => {
-      const amt = parseFloat(exp.amount) || 0;
-      totalAmount += amt;
+      const amtPaise = FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false });
+      totalPaise = FinanceUtils.addPaise(totalPaise, amtPaise);
       const cat = exp.category || 'Other Trip Expenses';
-      categoryBreakdown[cat] = (categoryBreakdown[cat] || 0) + amt;
+      categoryPaise[cat] = FinanceUtils.addPaise(categoryPaise[cat] || 0, amtPaise);
+    });
+
+    const totalAmount = FinanceUtils.paiseToRupeesNumber(totalPaise);
+    const categoryBreakdown = {};
+    Object.keys(categoryPaise).forEach((cat) => {
+      categoryBreakdown[cat] = FinanceUtils.paiseToRupeesNumber(categoryPaise[cat]);
     });
 
     // 3. Sort
@@ -307,8 +355,8 @@ const ExpensesModule = {
       }
 
       if (sortField === 'amount') {
-        valA = parseFloat(valA) || 0;
-        valB = parseFloat(valB) || 0;
+        valA = FinanceUtils.parseOptionalStoredToPaise(valA, { allowNegative: false });
+        valB = FinanceUtils.parseOptionalStoredToPaise(valB, { allowNegative: false });
         return sortOrder === 'asc' ? valA - valB : valB - valA;
       }
 
@@ -325,7 +373,7 @@ const ExpensesModule = {
       const veh = vehicleMap[exp.vehicleId] || (enq ? vehicleMap[enq.vehicleId] : null);
       return {
         ...exp,
-        amount: parseFloat(exp.amount) || 0,
+        amount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false })),
         enquiryNumber: enq ? enq.enquiryNumber : null,
         vehicleNumber: veh ? veh.vehicleNumber : null,
         companyName: enq ? enq.companyName : null,
@@ -346,7 +394,7 @@ const ExpensesModule = {
       limit,
       totalPages: Math.ceil(enriched.length / limit) || 1,
       totals: {
-        totalAmount: Math.round(totalAmount * 100) / 100,
+        totalAmount: totalAmount,
         count: enriched.length,
         categoryBreakdown,
       },
@@ -368,7 +416,7 @@ const ExpensesModule = {
 
     return {
       ...exp,
-      amount: parseFloat(exp.amount) || 0,
+      amount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false })),
       enquiryNumber: enq ? enq.enquiryNumber : null,
       vehicleNumber: veh ? veh.vehicleNumber : null,
     };
@@ -387,10 +435,8 @@ const ExpensesModule = {
       );
     }
 
-    const amount = parseFloat(payload.amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('Expense amount must be a positive number.');
-    }
+    const amountPaise = FinanceUtils.parseToPaise(payload.amount, { allowNegative: false, allowZero: false });
+    const amount = FinanceUtils.paiseToRupeesNumber(amountPaise);
 
     const dateStr = payload.expenseDate
       ? this._formatDate(this._parseDate(payload.expenseDate))
@@ -406,14 +452,14 @@ const ExpensesModule = {
       }
     }
 
-    const newId = this._getNextId('LEXP', 'loading_expense', 701);
+    const newId = payload._preparedId ? String(payload._preparedId) : this._getNextId('LEXP', 'loading_expense', 701);
     const now = new Date().toISOString();
 
     const record = {
       id: newId,
       expenseDate: dateStr,
       category: payload.category,
-      amount: Math.round(amount * 100) / 100,
+      amount: amount,
       description: String(payload.description || '').trim(),
       enquiryId: payload.enquiryId || '',
       vehicleId: vehicleId,
@@ -446,6 +492,12 @@ const ExpensesModule = {
     const existing = SheetRepo.getRowById('loading_expenses', id);
     if (!existing) throw new Error('Loading expense not found: ' + id);
 
+    if (String(existing.source || '').toUpperCase() === 'ENQUIRY') {
+      throw new Error(
+        'Cannot directly modify an auto-synced enquiry expense. Please update the source enquiry instead.'
+      );
+    }
+
     const updates = {};
     if (patch.category !== undefined) {
       if (!this.LOADING_CATEGORIES.includes(patch.category)) {
@@ -457,11 +509,8 @@ const ExpensesModule = {
     }
 
     if (patch.amount !== undefined) {
-      const amount = parseFloat(patch.amount);
-      if (isNaN(amount) || amount <= 0) {
-        throw new Error('Expense amount must be a positive number.');
-      }
-      updates.amount = Math.round(amount * 100) / 100;
+      const amountPaise = FinanceUtils.parseToPaise(patch.amount, { allowNegative: false, allowZero: false });
+      updates.amount = FinanceUtils.paiseToRupeesNumber(amountPaise);
     }
 
     if (patch.expenseDate !== undefined) {
@@ -486,7 +535,10 @@ const ExpensesModule = {
 
     updates.updatedAt = new Date().toISOString();
 
-    const updated = SheetRepo.updateRow('loading_expenses', id, updates, session.userId);
+    const updated = SheetRepo.updateRow('loading_expenses', id, updates, session.userId, {
+      requireOcc: true,
+      expectedUpdatedAt: patch.expectedUpdatedAt,
+    });
 
     AuditModule.log({
       action: 'loadingExpense.update',
@@ -507,7 +559,13 @@ const ExpensesModule = {
     if (!id) throw new Error('Loading Expense ID is required.');
 
     const existing = SheetRepo.getRowById('loading_expenses', id);
-    if (!existing) throw new Error('Loading expense not found: ' + id);
+    if (!existing || existing.deletedAt) throw new Error('Loading expense not found: ' + id);
+
+    if (String(existing.source || '').toUpperCase() === 'ENQUIRY') {
+      const err = new Error('DEPENDENCY_CONFLICT: Automatic enquiry expense "' + id + '" cannot be deleted directly. Update or delete the parent enquiry instead.');
+      err.code = 'DEPENDENCY_CONFLICT';
+      throw err;
+    }
 
     SheetRepo.deleteRow('loading_expenses', id, session.userId);
 
@@ -574,18 +632,24 @@ const ExpensesModule = {
       return true;
     });
 
-    // 2. Summary totals before pagination
-    let totalAmount = 0;
-    const categoryBreakdown = {};
+    // 2. Summary totals before pagination (integer paise)
+    let totalPaise = 0;
+    const categoryPaise = {};
     this.GENERAL_CATEGORIES.forEach((cat) => {
-      categoryBreakdown[cat] = 0;
+      categoryPaise[cat] = 0;
     });
 
     filtered.forEach((exp) => {
-      const amt = parseFloat(exp.amount) || 0;
-      totalAmount += amt;
+      const amtPaise = FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false });
+      totalPaise = FinanceUtils.addPaise(totalPaise, amtPaise);
       const cat = exp.category || 'Other';
-      categoryBreakdown[cat] = (categoryBreakdown[cat] || 0) + amt;
+      categoryPaise[cat] = FinanceUtils.addPaise(categoryPaise[cat] || 0, amtPaise);
+    });
+
+    const totalAmount = FinanceUtils.paiseToRupeesNumber(totalPaise);
+    const categoryBreakdown = {};
+    Object.keys(categoryPaise).forEach((cat) => {
+      categoryBreakdown[cat] = FinanceUtils.paiseToRupeesNumber(categoryPaise[cat]);
     });
 
     // 3. Sort
@@ -603,8 +667,8 @@ const ExpensesModule = {
       }
 
       if (sortField === 'amount') {
-        valA = parseFloat(valA) || 0;
-        valB = parseFloat(valB) || 0;
+        valA = FinanceUtils.parseOptionalStoredToPaise(valA, { allowNegative: false });
+        valB = FinanceUtils.parseOptionalStoredToPaise(valB, { allowNegative: false });
         return sortOrder === 'asc' ? valA - valB : valB - valA;
       }
 
@@ -621,7 +685,7 @@ const ExpensesModule = {
     const startIndex = (page - 1) * limit;
     const paginated = filtered.slice(startIndex, startIndex + limit).map((exp) => ({
       ...exp,
-      amount: parseFloat(exp.amount) || 0,
+      amount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false })),
     }));
 
     return {
@@ -631,7 +695,7 @@ const ExpensesModule = {
       limit,
       totalPages: Math.ceil(filtered.length / limit) || 1,
       totals: {
-        totalAmount: Math.round(totalAmount * 100) / 100,
+        totalAmount: totalAmount,
         count: filtered.length,
         categoryBreakdown,
       },
@@ -650,7 +714,7 @@ const ExpensesModule = {
 
     return {
       ...exp,
-      amount: parseFloat(exp.amount) || 0,
+      amount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(exp.amount, { allowNegative: false })),
     };
   },
 
@@ -667,23 +731,21 @@ const ExpensesModule = {
       );
     }
 
-    const amount = parseFloat(payload.amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('Expense amount must be a positive number.');
-    }
+    const amountPaise = FinanceUtils.parseToPaise(payload.amount, { allowNegative: false, allowZero: false });
+    const amount = FinanceUtils.paiseToRupeesNumber(amountPaise);
 
     const dateStr = payload.expenseDate
       ? this._formatDate(this._parseDate(payload.expenseDate))
       : this._formatDate(new Date());
 
-    const newId = this._getNextId('GEXP', 'general_expense', 801);
+    const newId = payload._preparedId ? String(payload._preparedId) : this._getNextId('GEXP', 'general_expense', 801);
     const now = new Date().toISOString();
 
     const record = {
       id: newId,
       expenseDate: dateStr,
       category: payload.category,
-      amount: Math.round(amount * 100) / 100,
+      amount: amount,
       description: String(payload.description || '').trim(),
       createdAt: now,
       updatedAt: now,
@@ -724,11 +786,8 @@ const ExpensesModule = {
     }
 
     if (patch.amount !== undefined) {
-      const amount = parseFloat(patch.amount);
-      if (isNaN(amount) || amount <= 0) {
-        throw new Error('Expense amount must be a positive number.');
-      }
-      updates.amount = Math.round(amount * 100) / 100;
+      const amountPaise = FinanceUtils.parseToPaise(patch.amount, { allowNegative: false, allowZero: false });
+      updates.amount = FinanceUtils.paiseToRupeesNumber(amountPaise);
     }
 
     if (patch.expenseDate !== undefined) {
@@ -741,7 +800,10 @@ const ExpensesModule = {
 
     updates.updatedAt = new Date().toISOString();
 
-    const updated = SheetRepo.updateRow('general_expenses', id, updates, session.userId);
+    const updated = SheetRepo.updateRow('general_expenses', id, updates, session.userId, {
+      requireOcc: true,
+      expectedUpdatedAt: patch.expectedUpdatedAt,
+    });
 
     AuditModule.log({
       action: 'generalExpense.update',

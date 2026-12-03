@@ -95,7 +95,10 @@ var SettingsModule = (function () {
 
     current.updatedAt = new Date().toISOString();
 
-    SheetRepoModule.updateRow(SETTINGS_SHEET, current.id, current);
+    SheetRepoModule.updateRow(SETTINGS_SHEET, current.id, current, undefined, {
+      requireOcc: true,
+      expectedUpdatedAt: payload.expectedUpdatedAt,
+    });
     AuditModule.writeAuditLog('settings', current.id, 'UPDATE_SETTINGS', oldValue, JSON.stringify(current));
 
     return current;

@@ -234,7 +234,7 @@ export default function ClientPaymentsPage() {
             label="Payment Amount (₹)"
             rules={[{ required: true, message: 'Please enter payment amount' }]}
           >
-            <InputNumber style={{ width: '100%' }} min={1} placeholder="Amount in ₹" />
+            <InputNumber style={{ width: '100%' }} stringMode min="0.01" step="0.01" placeholder="Amount in ₹" />
           </Form.Item>
 
           <Form.Item

@@ -1,6 +1,8 @@
 /**
  * Transport & Logistics Management System (TMS)
- * Phase 18 — Executive Dashboard Backend Module
+ * Phase 10 — Optimized Live Executive Dashboard Backend Module
+ * Uses selective-column reads, single-pass aggregation, and integer-paise arithmetic.
+ * Always computes directly from authoritative Google Sheets (no dashboard_kpi_cache).
  */
 
 var DashboardModule = (function () {
@@ -28,207 +30,347 @@ var DashboardModule = (function () {
     }
   }
 
+  function _toPaise(val) {
+    if (typeof FinanceUtils !== 'undefined' && FinanceUtils.parseOptionalStoredToPaise) {
+      return FinanceUtils.parseOptionalStoredToPaise(val, { allowNegative: false });
+    }
+    return Math.round((parseFloat(val) || 0) * 100);
+  }
+
+  function _addPaise(a, b) {
+    if (typeof FinanceUtils !== 'undefined' && FinanceUtils.addPaise) {
+      return FinanceUtils.addPaise(a, b);
+    }
+    return a + b;
+  }
+
+  function _subPaise(a, b) {
+    if (typeof FinanceUtils !== 'undefined' && FinanceUtils.subPaise) {
+      return FinanceUtils.subPaise(a, b);
+    }
+    return a - b;
+  }
+
+  function _toRupees(paise) {
+    if (typeof FinanceUtils !== 'undefined' && FinanceUtils.paiseToRupeesNumber) {
+      return FinanceUtils.paiseToRupeesNumber(paise);
+    }
+    return paise / 100;
+  }
+
+  /**
+   * Reads only the required columns from a sheet (header-mapped, skipping unrequested columns).
+   * Groups adjacent needed columns into contiguous spans to minimize Spreadsheet service calls.
+   */
+  function readSelectiveColumns(sheetName, neededCols, perf, includeDeleted) {
+    var sheet = SheetRepoModule.getSheet(sheetName);
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    perf.sheetsRead += 1;
+    perf.serviceCalls += 2; // getLastRow + getLastColumn
+
+    if (lastRow < 2 || lastCol < 1) {
+      return [];
+    }
+
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    perf.serviceCalls += 1;
+
+    var headerToCol = {};
+    for (var c = 0; c < headers.length; c++) {
+      var h = String(headers[c] || '').trim();
+      if (h && !headerToCol[h]) {
+        headerToCol[h] = c + 1; // 1-indexed
+      }
+    }
+
+    var targetColsSet = {};
+    for (var i = 0; i < neededCols.length; i++) {
+      var colIdx = headerToCol[neededCols[i]];
+      if (colIdx) targetColsSet[colIdx] = neededCols[i];
+    }
+    if (!includeDeleted && headerToCol.deletedAt) {
+      targetColsSet[headerToCol.deletedAt] = 'deletedAt';
+    }
+
+    var sortedColIndices = Object.keys(targetColsSet)
+      .map(function (k) { return parseInt(k, 10); })
+      .sort(function (a, b) { return a - b; });
+
+    if (sortedColIndices.length === 0) {
+      return [];
+    }
+
+    // Single bounded span [minCol..maxCol] per sheet: avoids extra RPC round-trips while bounding leading/trailing columns
+    var minCol = sortedColIndices[0];
+    var maxCol = sortedColIndices[sortedColIndices.length - 1];
+    var width = maxCol - minCol + 1;
+    var numDataRows = lastRow - 1;
+    var spanVals = sheet.getRange(2, minCol, numDataRows, width).getValues();
+    perf.serviceCalls += 1;
+
+    perf.rowsRead += numDataRows;
+    perf.columnsRead += width;
+    perf.totalColumnsInSheets += lastCol;
+    perf.cellsRead += numDataRows * width;
+    perf.cellsAvoided += numDataRows * Math.max(0, lastCol - width);
+
+    var delCol = headerToCol.deletedAt || 0;
+    var rows = [];
+    for (var r = 0; r < numDataRows; r++) {
+      var rowSlice = spanVals[r];
+      if (!includeDeleted && delCol && delCol >= minCol && delCol <= maxCol && rowSlice[delCol - minCol]) {
+        continue;
+      }
+      var obj = {};
+      for (var ci = 0; ci < sortedColIndices.length; ci++) {
+        var col = sortedColIndices[ci];
+        obj[targetColsSet[col]] = rowSlice[col - minCol];
+      }
+      rows.push(obj);
+    }
+
+    return rows;
+  }
+
   /**
    * Calculates dashboard summary KPIs, charts data, and recent bills
    */
-  function getDashboardSummary() {
+  function getDashboardSummary(payload) {
+    var startMs = Date.now();
+    var perf = {
+      sheetsRead: 0,
+      serviceCalls: 0,
+      rowsRead: 0,
+      columnsRead: 0,
+      totalColumnsInSheets: 0,
+      cellsRead: 0,
+      cellsAvoided: 0,
+      durationMs: 0
+    };
+
     var todayStr = formatDateISO(new Date());
 
-    var enquiries = SheetRepoModule.getAllRows(ENQUIRIES_SHEET).filter(function (e) { return !e.deletedAt; });
-    var bills = SheetRepoModule.getAllRows(BILLS_SHEET).filter(function (b) { return !b.deletedAt; });
-    var loadingExps = SheetRepoModule.getAllRows(LOADING_EXPENSES_SHEET).filter(function (x) { return !x.deletedAt; });
-    var generalExps = SheetRepoModule.getAllRows(GENERAL_EXPENSES_SHEET).filter(function (x) { return !x.deletedAt; });
-    var vendors = SheetRepoModule.getAllRows(VENDORS_SHEET).filter(function (v) { return !v.deletedAt; });
-    var vendorPayments = SheetRepoModule.getAllRows(VENDOR_PAYMENTS_SHEET).filter(function (vp) { return !vp.deletedAt; });
+    var enquiries = readSelectiveColumns(ENQUIRIES_SHEET, [
+      'id', 'enquiryNumber', 'transactionNumber', 'transactionNo', 'companyId', 'clientId',
+      'vendorId', 'date', 'loadingType', 'vehicleNumber', 'vehicleNo', 'stage', 'billId',
+      'freightAmount', 'haltingAmount', 'advanceAmount', 'extraAdvance', 'dieselAmount',
+      'bonus', 'createdAt', 'updatedAt'
+    ], perf, false);
 
-    var companies = SheetRepoModule.getAllRows('companies');
-    var clients = SheetRepoModule.getAllRows('clients');
+    var bills = readSelectiveColumns(BILLS_SHEET, [
+      'id', 'billNumber', 'companyId', 'clientId', 'status', 'billingDate',
+      'totalAmount', 'processedAt', 'createdAt'
+    ], perf, false);
+
+    var loadingExps = readSelectiveColumns(LOADING_EXPENSES_SHEET, [
+      'amount', 'category', 'expenseDate', 'createdAt'
+    ], perf, false);
+
+    var generalExps = readSelectiveColumns(GENERAL_EXPENSES_SHEET, [
+      'amount', 'category', 'expenseDate', 'createdAt'
+    ], perf, false);
+
+    var vendors = readSelectiveColumns(VENDORS_SHEET, ['id'], perf, false);
+    var vendorPayments = readSelectiveColumns(VENDOR_PAYMENTS_SHEET, ['vendorId', 'amount'], perf, false);
+    var companies = readSelectiveColumns('companies', ['id', 'name'], perf, true);
+    var clients = readSelectiveColumns('clients', ['id', 'name'], perf, true);
 
     var companyMap = {};
-    companies.forEach(function (c) { companyMap[c.id] = c.name; });
+    for (var ci = 0; ci < companies.length; ci++) {
+      companyMap[companies[ci].id] = companies[ci].name;
+    }
     var clientMap = {};
-    clients.forEach(function (c) { clientMap[c.id] = c.name; });
+    for (var cli = 0; cli < clients.length; cli++) {
+      clientMap[clients[cli].id] = clients[cli].name;
+    }
 
-    // 1. Today's Trips count
-    var todaysTripsCount = enquiries.filter(function (e) {
-      return formatDateISO(e.createdAt) === todayStr || formatDateISO(e.updatedAt) === todayStr;
-    }).length;
-
-    // 2. Today's Enquiries created count
-    var todaysEnquiriesCount = enquiries.filter(function (e) {
-      return formatDateISO(e.createdAt) === todayStr;
-    }).length;
-
-    // 3. Pending Bills count & suggested total
-    var unbilledCompleted = enquiries.filter(function (e) {
-      var stage = (e.stage || '').toUpperCase();
-      return stage === 'COMPLETED' && (!e.billId || e.billId === '');
-    });
-    var pendingBillsCount = unbilledCompleted.length;
-    var pendingBillsAmount = 0;
-    unbilledCompleted.forEach(function (e) {
-      pendingBillsAmount += (parseFloat(e.freightAmount) || 0) + (parseFloat(e.haltingAmount) || 0);
-    });
-
-    // 4. Today's Processed Bills count & Today's Revenue
-    var todaysProcessedBills = bills.filter(function (b) {
-      return b.status === 'PROCESSED' && formatDateISO(b.processedAt || b.billingDate) === todayStr;
-    });
-    var todaysRevenue = 0;
-    todaysProcessedBills.forEach(function (b) {
-      todaysRevenue += parseFloat(b.totalAmount) || 0;
-    });
-
-    // 5. Today's Expenses (loading + general)
-    var todaysExpenses = 0;
-    loadingExps.forEach(function (x) {
-      if (formatDateISO(x.expenseDate || x.createdAt) === todayStr) {
-        todaysExpenses += parseFloat(x.amount) || 0;
-      }
-    });
-    generalExps.forEach(function (x) {
-      if (formatDateISO(x.expenseDate || x.createdAt) === todayStr) {
-        todaysExpenses += parseFloat(x.amount) || 0;
-      }
-    });
-
-    // 6. Pending Vendor Payments across all vendors
-    var vendorPaymentsMap = {};
-    vendorPayments.forEach(function (vp) {
-      var vid = vp.vendorId;
-      vendorPaymentsMap[vid] = (vendorPaymentsMap[vid] || 0) + (parseFloat(vp.amount) || 0);
-    });
-
-    var totalVendorPending = 0;
-    vendors.forEach(function (v) {
-      var vendorEnquiries = enquiries.filter(function (e) { return e.vendorId === v.id; });
-      var totalPayable = 0;
-      vendorEnquiries.forEach(function (e) {
-        totalPayable += (parseFloat(e.advanceAmount) || 0) +
-                        (parseFloat(e.extraAdvance) || 0) +
-                        (parseFloat(e.dieselAmount) || 0) +
-                        (parseFloat(e.haltingAmount) || 0) +
-                        (parseFloat(e.bonus) || 0);
-      });
-      var paid = vendorPaymentsMap[v.id] || 0;
-      var pending = totalPayable - paid;
-      if (pending > 0) totalVendorPending += pending;
-    });
-
-    // 7. Company-wise Billing chart data (current FY)
-    var currentFY = FinancialYearModule.getFinancialYear(new Date());
-    var companyBillingChart = {};
-    var companyProcessedCounts = {};
-    bills.forEach(function (b) {
-      if (b.status === 'PROCESSED') {
-        var cName = companyMap[b.companyId] || b.companyId || 'Other';
-        companyBillingChart[cName] = (companyBillingChart[cName] || 0) + (parseFloat(b.totalAmount) || 0);
-        companyProcessedCounts[cName] = (companyProcessedCounts[cName] || 0) + 1;
-      }
-    });
-
-    var chartItems = Object.keys(companyBillingChart).map(function (cName) {
-      return {
-        companyName: cName,
-        totalBilling: companyBillingChart[cName],
-        billsCount: companyProcessedCounts[cName] || 0
-      };
-    });
-
-    // 8. Pending Bills Company-wise Breakdown
-    var pendingCompanyMap = {};
-    unbilledCompleted.forEach(function (e) {
-      var cName = companyMap[e.companyId] || e.companyId || 'Other';
-      if (!pendingCompanyMap[cName]) {
-        pendingCompanyMap[cName] = { count: 0, amount: 0 };
-      }
-      pendingCompanyMap[cName].count++;
-      pendingCompanyMap[cName].amount += (parseFloat(e.freightAmount) || 0) + (parseFloat(e.haltingAmount) || 0);
-    });
-
-    var pendingBillsCompanyChart = Object.keys(pendingCompanyMap).map(function (cName) {
-      return {
-        companyName: cName,
-        count: pendingCompanyMap[cName].count,
-        amount: pendingCompanyMap[cName].amount
-      };
-    });
-
-    // 9. Total Expenses comparison (Loading vs General) and Category Breakdown
-    var totalLoadingAmount = 0;
-    var loadingCatMap = {};
-    loadingExps.forEach(function (x) {
-      var amt = parseFloat(x.amount) || 0;
-      totalLoadingAmount += amt;
-      var cat = x.category || 'Other Trip';
-      loadingCatMap[cat] = (loadingCatMap[cat] || 0) + amt;
-    });
-
-    var totalGeneralAmount = 0;
-    var generalCatMap = {};
-    generalExps.forEach(function (x) {
-      var amt = parseFloat(x.amount) || 0;
-      totalGeneralAmount += amt;
-      var cat = x.category || 'Office Admin';
-      generalCatMap[cat] = (generalCatMap[cat] || 0) + amt;
-    });
-
-    var expensesComparison = [
-      { type: 'Loading Expenses', amount: totalLoadingAmount, count: loadingExps.length },
-      { type: 'General Expenses', amount: totalGeneralAmount, count: generalExps.length }
-    ];
-
-    // 10. Daily Revenue & Daily Operations Trend (Last 14 days)
+    // Initialize 14-day trend map
     var dailyTrendMap = {};
     for (var i = 13; i >= 0; i--) {
       var d = new Date();
       d.setDate(d.getDate() - i);
       var ds = formatDateISO(d);
       var monthDay = (d.getDate() < 10 ? '0' : '') + d.getDate() + '/' + (d.getMonth() + 1 < 10 ? '0' : '') + (d.getMonth() + 1);
-      dailyTrendMap[ds] = { date: ds, displayDate: monthDay, revenue: 0, billsCount: 0, trips: 0 };
+      dailyTrendMap[ds] = { date: ds, displayDate: monthDay, _revPaise: 0, billsCount: 0, trips: 0 };
     }
 
-    bills.forEach(function (b) {
-      if (b.status === 'PROCESSED') {
-        var ds = formatDateISO(b.billingDate || b.processedAt || b.createdAt);
-        if (dailyTrendMap[ds]) {
-          dailyTrendMap[ds].revenue += parseFloat(b.totalAmount) || 0;
-          dailyTrendMap[ds].billsCount += 1;
-        }
-      }
-    });
-
-    // All-time Daily Revenue & Daily Operations Trend map
     var allDailyData = {};
-    bills.forEach(function (b) {
+    var todaysTripsCount = 0;
+    var todaysEnquiriesCount = 0;
+    var unbilledCompleted = [];
+    var pendingBillsPaise = 0;
+    var pendingCompanyPaiseMap = {};
+    var vendorPayablePaiseByVendor = {};
+
+    // Single pass over enquiries
+    for (var ei = 0; ei < enquiries.length; ei++) {
+      var e = enquiries[ei];
+      var createdIso = formatDateISO(e.createdAt);
+      var updatedIso = formatDateISO(e.updatedAt);
+      if (createdIso === todayStr || updatedIso === todayStr) {
+        todaysTripsCount++;
+      }
+      if (createdIso === todayStr) {
+        todaysEnquiriesCount++;
+      }
+
+      var stage = String(e.stage || '').toUpperCase();
+      if (stage === 'COMPLETED' && (!e.billId || e.billId === '')) {
+        unbilledCompleted.push(e);
+        var pendPaise = _addPaise(_toPaise(e.freightAmount), _toPaise(e.haltingAmount));
+        pendingBillsPaise = _addPaise(pendingBillsPaise, pendPaise);
+        var pCompName = companyMap[e.companyId] || e.companyId || 'Other';
+        if (!pendingCompanyPaiseMap[pCompName]) {
+          pendingCompanyPaiseMap[pCompName] = { count: 0, amountPaise: 0 };
+        }
+        pendingCompanyPaiseMap[pCompName].count += 1;
+        pendingCompanyPaiseMap[pCompName].amountPaise = _addPaise(pendingCompanyPaiseMap[pCompName].amountPaise, pendPaise);
+      }
+
+      if (e.vendorId) {
+        var vPayPaise = _addPaise(
+          _addPaise(_toPaise(e.advanceAmount), _toPaise(e.extraAdvance)),
+          _addPaise(_toPaise(e.dieselAmount), _addPaise(_toPaise(e.haltingAmount), _toPaise(e.bonus)))
+        );
+        vendorPayablePaiseByVendor[e.vendorId] = _addPaise(vendorPayablePaiseByVendor[e.vendorId] || 0, vPayPaise);
+      }
+
+      var enqDay = formatDateISO(e.createdAt || e.date);
+      if (enqDay) {
+        if (!allDailyData[enqDay]) {
+          allDailyData[enqDay] = { date: enqDay, _revPaise: 0, billsCount: 0, trips: 0 };
+        }
+        allDailyData[enqDay].trips += 1;
+      }
+    }
+
+    // Single pass over bills
+    var todaysProcessedBillsCount = 0;
+    var todaysRevenuePaise = 0;
+    var companyBillingPaiseChart = {};
+    var companyProcessedCounts = {};
+    var processedBills = [];
+
+    for (var bi = 0; bi < bills.length; bi++) {
+      var b = bills[bi];
       if (b.status === 'PROCESSED') {
-        var ds = formatDateISO(b.billingDate || b.processedAt || b.createdAt);
-        if (ds) {
-          if (!allDailyData[ds]) {
-            allDailyData[ds] = { date: ds, revenue: 0, billsCount: 0, trips: 0 };
+        processedBills.push(b);
+        var bTotalPaise = _toPaise(b.totalAmount);
+        var procIso = formatDateISO(b.processedAt || b.billingDate);
+        if (procIso === todayStr) {
+          todaysProcessedBillsCount++;
+          todaysRevenuePaise = _addPaise(todaysRevenuePaise, bTotalPaise);
+        }
+
+        var cName = companyMap[b.companyId] || b.companyId || 'Other';
+        companyBillingPaiseChart[cName] = _addPaise(companyBillingPaiseChart[cName] || 0, bTotalPaise);
+        companyProcessedCounts[cName] = (companyProcessedCounts[cName] || 0) + 1;
+
+        var billDs = formatDateISO(b.billingDate || b.processedAt || b.createdAt);
+        if (billDs) {
+          if (dailyTrendMap[billDs]) {
+            dailyTrendMap[billDs]._revPaise = _addPaise(dailyTrendMap[billDs]._revPaise, bTotalPaise);
+            dailyTrendMap[billDs].billsCount += 1;
           }
-          allDailyData[ds].revenue += parseFloat(b.totalAmount) || 0;
-          allDailyData[ds].billsCount += 1;
+          if (!allDailyData[billDs]) {
+            allDailyData[billDs] = { date: billDs, _revPaise: 0, billsCount: 0, trips: 0 };
+          }
+          allDailyData[billDs]._revPaise = _addPaise(allDailyData[billDs]._revPaise, bTotalPaise);
+          allDailyData[billDs].billsCount += 1;
         }
       }
+    }
+
+    // Expenses (integer paise)
+    var todaysExpensesPaise = 0;
+    var totalLoadingPaise = 0;
+    for (var li = 0; li < loadingExps.length; li++) {
+      var lx = loadingExps[li];
+      var lPaise = _toPaise(lx.amount);
+      totalLoadingPaise = _addPaise(totalLoadingPaise, lPaise);
+      if (formatDateISO(lx.expenseDate || lx.createdAt) === todayStr) {
+        todaysExpensesPaise = _addPaise(todaysExpensesPaise, lPaise);
+      }
+    }
+
+    var totalGeneralPaise = 0;
+    for (var gi = 0; gi < generalExps.length; gi++) {
+      var gx = generalExps[gi];
+      var gPaise = _toPaise(gx.amount);
+      totalGeneralPaise = _addPaise(totalGeneralPaise, gPaise);
+      if (formatDateISO(gx.expenseDate || gx.createdAt) === todayStr) {
+        todaysExpensesPaise = _addPaise(todaysExpensesPaise, gPaise);
+      }
+    }
+
+    // Vendor pending (O(vendors + vendorPayments))
+    var vendorPaidPaiseMap = {};
+    for (var vpi = 0; vpi < vendorPayments.length; vpi++) {
+      var vp = vendorPayments[vpi];
+      var vid = vp.vendorId;
+      vendorPaidPaiseMap[vid] = _addPaise(vendorPaidPaiseMap[vid] || 0, _toPaise(vp.amount));
+    }
+
+    var totalVendorPendingPaise = 0;
+    for (var vi = 0; vi < vendors.length; vi++) {
+      var vId = vendors[vi].id;
+      var payableP = vendorPayablePaiseByVendor[vId] || 0;
+      var paidP = vendorPaidPaiseMap[vId] || 0;
+      var pendP = _subPaise(payableP, paidP);
+      if (pendP > 0) {
+        totalVendorPendingPaise = _addPaise(totalVendorPendingPaise, pendP);
+      }
+    }
+
+    var currentFY = FinancialYearModule.getFinancialYear(new Date());
+
+    var chartItems = Object.keys(companyBillingPaiseChart).map(function (cName) {
+      return {
+        companyName: cName,
+        totalBilling: _toRupees(companyBillingPaiseChart[cName]),
+        billsCount: companyProcessedCounts[cName] || 0
+      };
     });
 
-    enquiries.forEach(function (e) {
-      var ds = formatDateISO(e.createdAt || e.date);
-      if (ds) {
-        if (!allDailyData[ds]) {
-          allDailyData[ds] = { date: ds, revenue: 0, billsCount: 0, trips: 0 };
-        }
-        allDailyData[ds].trips += 1;
-      }
+    var pendingBillsCompanyChart = Object.keys(pendingCompanyPaiseMap).map(function (cName) {
+      return {
+        companyName: cName,
+        count: pendingCompanyPaiseMap[cName].count,
+        amount: _toRupees(pendingCompanyPaiseMap[cName].amountPaise)
+      };
     });
+
+    var totalLoadingAmount = _toRupees(totalLoadingPaise);
+    var totalGeneralAmount = _toRupees(totalGeneralPaise);
+
+    var expensesComparison = [
+      { type: 'Loading Expenses', amount: totalLoadingAmount, count: loadingExps.length },
+      { type: 'General Expenses', amount: totalGeneralAmount, count: generalExps.length }
+    ];
 
     var dailyRevenueChart = Object.keys(dailyTrendMap).sort().map(function (k) {
-      return dailyTrendMap[k];
+      var item = dailyTrendMap[k];
+      return {
+        date: item.date,
+        displayDate: item.displayDate,
+        revenue: _toRupees(item._revPaise),
+        billsCount: item.billsCount,
+        trips: item.trips
+      };
     });
 
-    // 11. Recent 10 processed bills
-    var processedBills = bills.filter(function (b) { return b.status === 'PROCESSED'; });
+    var allDailyFormatted = {};
+    Object.keys(allDailyData).forEach(function (k) {
+      var dItem = allDailyData[k];
+      allDailyFormatted[k] = {
+        date: dItem.date,
+        revenue: _toRupees(dItem._revPaise),
+        billsCount: dItem.billsCount,
+        trips: dItem.trips
+      };
+    });
+
     processedBills.sort(function (a, b) {
       return (b.processedAt || b.createdAt || '').localeCompare(a.processedAt || a.createdAt || '');
     });
@@ -238,12 +380,11 @@ var DashboardModule = (function () {
         billNumber: b.billNumber,
         companyName: companyMap[b.companyId] || b.companyId,
         clientName: clientMap[b.clientId] || b.clientId,
-        totalAmount: parseFloat(b.totalAmount) || 0,
+        totalAmount: _toRupees(_toPaise(b.totalAmount)),
         billingDate: b.billingDate
       };
     });
 
-    // 12. Recent 20 created enquiries
     var sortedEnquiries = enquiries.slice().sort(function (a, b) {
       return (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '');
     });
@@ -258,19 +399,23 @@ var DashboardModule = (function () {
         loadingType: e.loadingType || 'Import',
         vehicleNumber: e.vehicleNumber || e.vehicleNo || '',
         stage: e.stage || 'BOOKED',
-        freightAmount: parseFloat(e.freightAmount) || 0
+        freightAmount: _toRupees(_toPaise(e.freightAmount))
       };
     });
 
+    perf.durationMs = Date.now() - startMs;
+
     var summary = {
+      computedAt: new Date().toISOString(),
+      consistencyNote: 'Live sequential read from authoritative Master sheets (non-atomic cross-sheet snapshot).',
       todaysTrips: todaysTripsCount,
       todaysEnquiries: todaysEnquiriesCount,
-      pendingBillsCount: pendingBillsCount,
-      pendingBillsAmount: pendingBillsAmount,
-      processedBillsTodayCount: todaysProcessedBills.length,
-      todaysRevenue: todaysRevenue,
-      todaysExpenses: todaysExpenses,
-      pendingVendorPayments: totalVendorPending,
+      pendingBillsCount: unbilledCompleted.length,
+      pendingBillsAmount: _toRupees(pendingBillsPaise),
+      processedBillsTodayCount: todaysProcessedBillsCount,
+      todaysRevenue: _toRupees(todaysRevenuePaise),
+      todaysExpenses: _toRupees(todaysExpensesPaise),
+      pendingVendorPayments: _toRupees(totalVendorPendingPaise),
       currentFinancialYear: currentFY,
       companyBillingChart: chartItems,
       pendingBillsCompanyChart: pendingBillsCompanyChart,
@@ -278,7 +423,7 @@ var DashboardModule = (function () {
       totalLoadingAmount: totalLoadingAmount,
       totalGeneralAmount: totalGeneralAmount,
       dailyRevenueChart: dailyRevenueChart,
-      allDailyTrend: allDailyData,
+      allDailyTrend: allDailyFormatted,
       recentBills: recentBills,
       recentEnquiries: recentEnquiries,
       vehicleAlerts: (typeof MasterDataModule !== 'undefined' && MasterDataModule.getVehicleExpiryAlerts)
@@ -286,10 +431,15 @@ var DashboardModule = (function () {
         : []
     };
 
+    if (payload && payload.includeMetrics) {
+      summary._perf = perf;
+    }
+
     return summary;
   }
 
   return {
+    readSelectiveColumns: readSelectiveColumns,
     getDashboardSummary: getDashboardSummary
   };
 })();

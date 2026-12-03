@@ -36,6 +36,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import axios from 'axios';
 import dayjs from 'dayjs';
+import { useQuery } from '@tanstack/react-query';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -114,8 +115,6 @@ export default function DashboardPage() {
   };
 
   const [mounted, setMounted] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [summary, setSummary] = useState<any>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const DEFAULT_VEHICLE_ALERT: VehicleAlertItem = {
     vehicleId: 'v-tn04t5189',
@@ -161,53 +160,60 @@ export default function DashboardPage() {
     return () => clearTimeout(t);
   }, []);
 
-  const fetchDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
+  const {
+    data: summaryData,
+    isLoading,
+    isFetching,
+    isError,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: ['dashboard', 'summary'],
+    queryFn: async () => {
       const sumRes = await axios.get('/api/dashboard/summary');
-
-      if (sumRes.data && sumRes.data.success) {
-        const data = sumRes.data.data;
-        setSummary(data);
-
-        if (data.vehicleAlerts && Array.isArray(data.vehicleAlerts) && data.vehicleAlerts.length > 0) {
-          setVehicleAlerts(data.vehicleAlerts);
-        } else {
-          // Client-side fallback to direct vehicle alerts endpoint
-          try {
-            const alertsRes = await axios.get('/api/vehicles/alerts');
-            if (alertsRes.data && alertsRes.data.success && Array.isArray(alertsRes.data.data)) {
-              setVehicleAlerts(alertsRes.data.data);
-            } else {
-              setVehicleAlerts([]);
-            }
-          } catch {
+      if (!sumRes.data || !sumRes.data.success) {
+        throw new Error(sumRes.data?.message || 'Failed to load dashboard summary');
+      }
+      const data = sumRes.data.data;
+      if (data.vehicleAlerts && Array.isArray(data.vehicleAlerts) && data.vehicleAlerts.length > 0) {
+        setVehicleAlerts(data.vehicleAlerts);
+      } else {
+        try {
+          const alertsRes = await axios.get('/api/vehicles/alerts');
+          if (alertsRes.data && alertsRes.data.success && Array.isArray(alertsRes.data.data)) {
+            setVehicleAlerts(alertsRes.data.data);
+          } else {
             setVehicleAlerts([]);
           }
+        } catch {
+          setVehicleAlerts([]);
         }
-      } else {
-        message.error(sumRes.data?.message || 'Failed to load dashboard summary');
       }
-    } catch (err: any) {
-      message.error(err.response?.data?.message || 'Error fetching dashboard');
-    } finally {
-      setLoading(false);
+      return data;
+    },
+    refetchOnWindowFocus: true,
+    refetchIntervalInBackground: false,
+    refetchInterval: autoRefresh
+      ? () => (typeof document !== 'undefined' && document.visibilityState === 'visible' ? 30 * 1000 : false)
+      : false,
+  });
+
+  const summary = summaryData ?? null;
+  const loading = isLoading && !summary;
+  const isBackgroundRefreshing = isFetching && !isLoading;
+
+  const fetchDashboard = useCallback(async () => {
+    const res = await refetch();
+    if (res.isError) {
+      message.error((res.error as any)?.response?.data?.message || (res.error as Error)?.message || 'Error fetching dashboard');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refetch]);
 
   useEffect(() => {
-    fetchDashboard();
-  }, [fetchDashboard]);
-
-  // 60-second auto refresh interval
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const interval = setInterval(() => {
-      fetchDashboard();
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [autoRefresh, fetchDashboard]);
+    if (isError && summary) {
+      message.warning('Background dashboard refresh failed; displaying last loaded data.');
+    }
+  }, [isError, summary, queryError]);
 
   // Handle open vehicle modal popup from alert banner
   const handleOpenVehicleModal = useCallback(async (alertItem: VehicleAlertItem | any) => {
@@ -646,13 +652,19 @@ export default function DashboardPage() {
         </div>
 
         <Space wrap>
+          {isBackgroundRefreshing && (
+            <Tag color="processing">Refreshing...</Tag>
+          )}
+          {isError && summary && (
+            <Tag color="warning">Stale (refresh failed)</Tag>
+          )}
           <span>
             <Text type="secondary" style={{ marginRight: 8, fontSize: 12.5, color: isDark ? '#CBD5E1' : undefined }}>
-              Auto-Refresh (60s):
+              Auto-Refresh (30s):
             </Text>
             <Switch checked={autoRefresh} onChange={setAutoRefresh} size="small" />
           </span>
-          <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading}>
+          <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading || isBackgroundRefreshing}>
             Refresh
           </Button>
           <Link href="/enquiries/new">

@@ -426,12 +426,11 @@ var TrashbinModule = (function () {
         }
       });
 
-      // 3. Vehicles
+      // 3. Vehicles (Phase 6: inactive/deactivated vehicles remain in master and are NOT treated as deleted)
       var allV = SheetRepo.getAllRows('vehicles', true);
       allV.forEach(function (v) {
         var isDel = (v.deletedAt && String(v.deletedAt).trim() !== '' && String(v.deletedAt) !== 'null' && String(v.deletedAt) !== 'undefined') ||
-                    v.active === false || String(v.active).toLowerCase() === 'false' ||
-                    String(v.vehicleStatus || '').toUpperCase() === 'INACTIVE';
+                    String(v.vehicleStatus || '').toUpperCase() === 'DELETED';
         if (isDel) {
           recordDeletion('vehicle', v, v.updatedBy || v.deletedBy || 'USR-001');
         }
@@ -767,13 +766,17 @@ var TrashbinModule = (function () {
       delete origVeh._rowNumber;
       delete origVeh.deletedAt;
       origVeh.deletedAt = '';
-      origVeh.active = true;
-      origVeh.vehicleStatus = 'ACTIVE';
+      origVeh.active = origVeh.active !== undefined ? origVeh.active : true;
+      if (origVeh.vehicleStatus === 'DELETED') origVeh.vehicleStatus = 'ACTIVE';
 
-      // Insert or update in active vehicles
       var existingActive = SheetRepo.getRowById('vehicles', id);
+      if (existingActive && !existingActive.deletedAt) {
+        var dupVehErr = new Error('CONCURRENCY_CONFLICT: Vehicle "' + id + '" is already active.');
+        dupVehErr.code = 'CONCURRENCY_CONFLICT';
+        throw dupVehErr;
+      }
       if (existingActive) {
-        SheetRepo.updateRow('vehicles', id, { deletedAt: '', active: true, vehicleStatus: 'ACTIVE' }, session.userId);
+        SheetRepo.updateRow('vehicles', id, { deletedAt: '', active: origVeh.active }, session.userId);
       } else {
         SheetRepo.insertRow('vehicles', origVeh, session.userId);
       }
@@ -800,6 +803,11 @@ var TrashbinModule = (function () {
       origG.active = true;
 
       var existingG = SheetRepo.getRowById('general_expenses', id);
+      if (existingG && !existingG.deletedAt) {
+        var dupGErr = new Error('CONCURRENCY_CONFLICT: General expense "' + id + '" is already active.');
+        dupGErr.code = 'CONCURRENCY_CONFLICT';
+        throw dupGErr;
+      }
       if (existingG) {
         SheetRepo.updateRow('general_expenses', id, { deletedAt: '', status: 'ACTIVE', active: true }, session.userId);
       } else {
@@ -824,12 +832,27 @@ var TrashbinModule = (function () {
       delete origL._rowNumber;
       delete origL.deletedAt;
       origL.deletedAt = '';
+      origL.source = origL.source || (lTrash && lTrash.source) || 'MANUAL';
       origL.status = 'ACTIVE';
       origL.active = true;
 
+      if (origL.enquiryId) {
+        var parentEnq = SheetRepo.getRowById('enquiries', origL.enquiryId);
+        if (!parentEnq || parentEnq.deletedAt) {
+          var parEnqErr = new Error('DEPENDENCY_CONFLICT: Cannot restore loading expense "' + id + '" because parent enquiry "' + origL.enquiryId + '" is deleted or missing.');
+          parEnqErr.code = 'DEPENDENCY_CONFLICT';
+          throw parEnqErr;
+        }
+      }
+
       var existingL = SheetRepo.getRowById('loading_expenses', id);
+      if (existingL && !existingL.deletedAt) {
+        var dupLErr = new Error('CONCURRENCY_CONFLICT: Loading expense "' + id + '" is already active.');
+        dupLErr.code = 'CONCURRENCY_CONFLICT';
+        throw dupLErr;
+      }
       if (existingL) {
-        SheetRepo.updateRow('loading_expenses', id, { deletedAt: '', status: 'ACTIVE', active: true }, session.userId);
+        SheetRepo.updateRow('loading_expenses', id, { deletedAt: '', status: 'ACTIVE', active: true, source: origL.source }, session.userId);
       } else {
         SheetRepo.insertRow('loading_expenses', origL, session.userId);
       }
@@ -858,7 +881,29 @@ var TrashbinModule = (function () {
       origE.status = 'ACTIVE';
       origE.active = true;
 
+      if (origE.companyId) {
+        var parCmp = SheetRepo.getRowById('companies', origE.companyId);
+        if (!parCmp || parCmp.deletedAt) {
+          var parCmpErr = new Error('DEPENDENCY_CONFLICT: Cannot restore enquiry "' + id + '" because parent company "' + origE.companyId + '" is deleted or missing.');
+          parCmpErr.code = 'DEPENDENCY_CONFLICT';
+          throw parCmpErr;
+        }
+      }
+      if (origE.clientId) {
+        var parCli = SheetRepo.getRowById('clients', origE.clientId);
+        if (!parCli || parCli.deletedAt) {
+          var parCliErr = new Error('DEPENDENCY_CONFLICT: Cannot restore enquiry "' + id + '" because parent client "' + origE.clientId + '" is deleted or missing.');
+          parCliErr.code = 'DEPENDENCY_CONFLICT';
+          throw parCliErr;
+        }
+      }
+
       var existingE = SheetRepo.getRowById('enquiries', id);
+      if (existingE && !existingE.deletedAt) {
+        var dupEnqErr = new Error('CONCURRENCY_CONFLICT: Enquiry "' + id + '" is already active.');
+        dupEnqErr.code = 'CONCURRENCY_CONFLICT';
+        throw dupEnqErr;
+      }
       if (existingE) {
         SheetRepo.updateRow('enquiries', id, { deletedAt: '', stage: origE.stage, status: 'ACTIVE', active: true }, session.userId);
       } else {
@@ -988,6 +1033,100 @@ var TrashbinModule = (function () {
     throw new Error('Unsupported category: ' + category);
   }
 
+  /**
+   * Phase 6: Admin-only, dependency-validated permanent purge from trashbin.
+   */
+  function purge(category, id, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    if (!id) throw new Error('Record ID is required for permanent purge.');
+    category = String(category || '').toLowerCase();
+
+    var catMap = {
+      'vehicle': { trash: 'vehicle-trashbin', active: 'vehicles' },
+      'vehicles': { trash: 'vehicle-trashbin', active: 'vehicles' },
+      'general-expense': { trash: 'general-expense-trashbin', active: 'general_expenses' },
+      'loading-expense': { trash: 'loading-expense-trashbin', active: 'loading_expenses' },
+      'daily-report': { trash: 'daily-report-trashbin', active: 'enquiries' },
+      'enquiry': { trash: 'daily-report-trashbin', active: 'enquiries' },
+      'enquiries': { trash: 'daily-report-trashbin', active: 'enquiries' },
+      'billing': { trash: 'billing-trashbin', active: 'bills' },
+      'bill': { trash: 'billing-trashbin', active: 'bills' },
+      'bills': { trash: 'billing-trashbin', active: 'bills' },
+      'vendor': { trash: 'vendor-trashbin', active: 'vendors' },
+      'vendors': { trash: 'vendor-trashbin', active: 'vendors' },
+      'driver': { trash: 'driver-trashbin', active: 'drivers' },
+      'drivers': { trash: 'driver-trashbin', active: 'drivers' },
+      'container': { trash: 'container-trashbin', active: 'containers' },
+      'containers': { trash: 'container-trashbin', active: 'containers' },
+    };
+
+    var mapping = catMap[category];
+    if (!mapping) throw new Error('Unsupported purge category: ' + category);
+
+    var trashRow = SheetRepo.getRowById(mapping.trash, id);
+    if (!trashRow) {
+      var nfErr = new Error('NOT_FOUND: Record "' + id + '" not found in ' + mapping.trash + '.');
+      nfErr.code = 'NOT_FOUND';
+      throw nfErr;
+    }
+
+    var details = trashRow;
+    if (trashRow.detailsJson) {
+      try { details = JSON.parse(trashRow.detailsJson); } catch (e) {}
+    }
+
+    // Dependency validation before permanent purge
+    if (mapping.active === 'vehicles') {
+      var vEnqs = SheetRepo.getAllRows('enquiries', true).filter(function (e) { return e.vehicleId === id; });
+      var vExps = SheetRepo.getAllRows('loading_expenses', true).filter(function (ex) { return ex.vehicleId === id; });
+      if (vEnqs.length > 0 || vExps.length > 0) {
+        var vDep = new Error('DEPENDENCY_CONFLICT: Cannot permanently purge vehicle "' + id + '" with historical enquiry/expense references.');
+        vDep.code = 'DEPENDENCY_CONFLICT';
+        throw vDep;
+      }
+    } else if (mapping.active === 'enquiries') {
+      var hasBillItems = SheetRepo.getAllRows('bill_items', true).some(function (it) { return it.enquiryId === id; });
+      var hasVndPays = SheetRepo.getAllRows('vendor_payments', true).some(function (vp) { return vp.enquiryId === id; });
+      var hasManualExps = SheetRepo.getAllRows('loading_expenses', true).some(function (ex) { return ex.enquiryId === id && ex.source !== 'ENQUIRY'; });
+      if (details.billId || hasBillItems || hasVndPays || hasManualExps) {
+        var eDep = new Error('DEPENDENCY_CONFLICT: Cannot permanently purge enquiry "' + id + '" with billing, vendor-payment, or manual-expense dependencies.');
+        eDep.code = 'DEPENDENCY_CONFLICT';
+        throw eDep;
+      }
+    } else if (mapping.active === 'bills') {
+      var hasPayments = SheetRepo.getAllRows('bill_payments', true).some(function (p) { return p.billId === id; });
+      if (String(details.status || '').toUpperCase() === 'PROCESSED' || details.billNumber || hasPayments) {
+        var bDep = new Error('DEPENDENCY_CONFLICT: Cannot permanently purge processed or paid bill "' + id + '".');
+        bDep.code = 'DEPENDENCY_CONFLICT';
+        throw bDep;
+      }
+    } else if (mapping.active === 'loading_expenses') {
+      if (String(details.source || '').toUpperCase() === 'ENQUIRY' && details.enquiryId) {
+        var pEnq = SheetRepo.getRowById('enquiries', details.enquiryId);
+        if (pEnq && !pEnq.deletedAt) {
+          var lDep = new Error('DEPENDENCY_CONFLICT: Cannot permanently purge automatic expense "' + id + '" while parent enquiry is active.');
+          lDep.code = 'DEPENDENCY_CONFLICT';
+          throw lDep;
+        }
+      }
+    } else if (mapping.active === 'vendors' || mapping.active === 'drivers' || mapping.active === 'containers') {
+      var field = mapping.active === 'vendors' ? 'vendorId' : mapping.active === 'drivers' ? 'driverId' : 'containerId';
+      var refEnqs = SheetRepo.getAllRows('enquiries', true).some(function (e) { return e[field] === id; });
+      if (refEnqs) {
+        var mDep = new Error('DEPENDENCY_CONFLICT: Cannot permanently purge "' + id + '" with existing enquiry references.');
+        mDep.code = 'DEPENDENCY_CONFLICT';
+        throw mDep;
+      }
+    }
+
+    SheetRepo.hardDeleteRow(mapping.trash, id);
+    try { SheetRepo.hardDeleteRow(mapping.active, id); } catch (e) {}
+    SpreadsheetApp.flush();
+
+    writeAuditLog(mapping.active, id, 'PERMANENT_PURGE', details, null, session.userId);
+    return { success: true, id: id, purged: true, message: 'Record ' + id + ' permanently purged.' };
+  }
+
   return {
     ensureTrashbinSheets: ensureTrashbinSheets,
     placeTestingSheetsAtLast: placeTestingSheetsAtLast,
@@ -995,5 +1134,6 @@ var TrashbinModule = (function () {
     syncHistoricalTrash: syncHistoricalTrash,
     listTrash: listTrash,
     restore: restore,
+    purge: purge,
   };
 })();
