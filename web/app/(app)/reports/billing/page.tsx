@@ -697,7 +697,8 @@ export default function ConsolidatedBillingReportPage() {
     },
   ];
 
-  const totalOutstandingReceivable = Math.max(0, (totals.totalBilled || 0) - totalPaymentsReceived);
+  const totalPaidFromReport = totals.totalPaid ?? 0;
+  const totalOutstandingReceivable = totals.totalBalance ?? Math.max(0, (totals.totalBilled || 0) - totalPaidFromReport);
 
   return (
     <div style={{ padding: '24px 0' }}>
@@ -777,10 +778,10 @@ export default function ConsolidatedBillingReportPage() {
           </Card>
         </Col>
         <Col xs={24} sm={12} md={8} lg={5}>
-          <Card loading={paymentsLoading} className="spt-kpi-card spt-kpi-green" size="small">
+          <Card loading={reportLoading} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Payments Received</span>}
-              value={totalPaymentsReceived}
+              value={totalPaidFromReport}
               precision={2}
               prefix="₹"
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}

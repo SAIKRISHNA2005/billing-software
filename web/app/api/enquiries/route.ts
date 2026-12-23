@@ -80,13 +80,21 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     if (!body.stage) {
-      body.stage = 'COMPLETED';
+      const hasMovementTimes = Boolean(
+        body.companyInTime ||
+        body.companyOutTime ||
+        body.printInTime ||
+        body.printOutTime ||
+        body.portInTime ||
+        body.portOutTime
+      );
+      body.stage = hasMovementTimes ? 'COMPLETED' : 'ENQUIRY_CREATED';
     }
     if (!body.movementStatus) {
-      body.movementStatus = 'MOVED';
+      body.movementStatus = body.stage === 'COMPLETED' ? 'MOVED' : 'PENDING';
     }
     if (!body.shippingStatus) {
-      body.shippingStatus = 'COMPLETED';
+      body.shippingStatus = body.stage === 'COMPLETED' ? 'COMPLETED' : 'PENDING';
     }
     if (body.containers && Array.isArray(body.containers)) {
       const { embedContainersInComments } = await import('@/lib/utils/enquiryContainers');

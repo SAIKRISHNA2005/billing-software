@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionToken } from '@/lib/server/session';
-import { mapBillData } from '@/lib/server/pdf/billDataMapper';
+import { mapBillData, BillNotFoundError, InvalidBillIdentifierError } from '@/lib/server/pdf/billDataMapper';
 import { generateBillHtml } from '@/lib/server/pdf/billTemplate';
 import { generateBillPdfBuffer, generateBillPdfBase64 } from '@/lib/server/pdf/billPdfGenerator';
 
@@ -77,15 +77,33 @@ export async function GET(
       message: pdfBase64 ? 'Bill PDF generated successfully' : 'Bill HTML rendered successfully (Client Print mode)',
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'An error occurred while generating the bill PDF';
     console.error('[BillPDFRoute] Error:', error);
+    if (error instanceof InvalidBillIdentifierError) {
+      return NextResponse.json(
+        { success: false, data: null, message: error.message },
+        { status: 400 }
+      );
+    }
+    if (error instanceof BillNotFoundError) {
+      return NextResponse.json(
+        { success: false, data: null, message: error.message },
+        { status: 404 }
+      );
+    }
+    const statusCode = typeof (error as any)?.status === 'number' ? (error as any).status : null;
+    if (statusCode === 401 || statusCode === 403) {
+      return NextResponse.json(
+        { success: false, data: null, message: statusCode === 401 ? 'Unauthorized session' : 'Forbidden' },
+        { status: statusCode }
+      );
+    }
     return NextResponse.json(
       {
         success: false,
         data: null,
-        message,
+        message: 'Failed to generate bill PDF',
       },
-      { status: 404 }
+      { status: 500 }
     );
   }
 }

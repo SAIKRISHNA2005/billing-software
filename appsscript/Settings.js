@@ -15,12 +15,16 @@ var SettingsModule = (function () {
   function getDefaultSettings() {
     return {
       id: 'DEFAULT',
-      companyName: 'SAIKRISHNA TRANSPORT & LOGISTICS',
-      address: 'Plot No. 42, Logistics Park, NH-44, Chennai - 600001',
-      phone: '+91 98765 43210',
-      email: 'contact@saikrishnalogistics.com',
-      gstin: '33AAAAA0000A1Z5',
-      pan: 'AAAAA0000A',
+      companyName: 'SRI PONNIAMMAN TRANS',
+      address: '',
+      phone: '',
+      email: '',
+      gstin: '',
+      pan: '',
+      bankName: '',
+      accountNumber: '',
+      ifscCode: '',
+      branch: '',
       sealFileId: '',
       sealViewUrl: '',
       signatureFileId: '',
@@ -50,6 +54,10 @@ var SettingsModule = (function () {
       email: current.email || '',
       gstin: current.gstin || '',
       pan: current.pan || '',
+      bankName: current.bankName || '',
+      accountNumber: current.accountNumber !== undefined && current.accountNumber !== null ? String(current.accountNumber) : '',
+      ifscCode: current.ifscCode || '',
+      branch: current.branch || '',
       sealFileId: current.sealFileId || '',
       sealViewUrl: current.sealViewUrl || '',
       signatureFileId: current.signatureFileId || '',
@@ -86,14 +94,74 @@ var SettingsModule = (function () {
       current.billStartNumber = bNum;
     }
 
-    if (payload.companyName !== undefined) current.companyName = String(payload.companyName).trim();
+    if (payload.companyName !== undefined) {
+      var trimmedName = String(payload.companyName).trim();
+      if (!trimmedName) throw new Error('Company legal name cannot be empty.');
+      current.companyName = trimmedName;
+    }
     if (payload.address !== undefined) current.address = String(payload.address).trim();
     if (payload.phone !== undefined) current.phone = String(payload.phone).trim();
     if (payload.email !== undefined) current.email = String(payload.email).trim();
-    if (payload.gstin !== undefined) current.gstin = String(payload.gstin).trim().toUpperCase();
-    if (payload.pan !== undefined) current.pan = String(payload.pan).trim().toUpperCase();
+    if (payload.gstin !== undefined) {
+      var gst = String(payload.gstin).trim().toUpperCase();
+      if (gst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gst)) {
+        throw new Error('Invalid GSTIN format (expected 15-character Indian GSTIN, e.g. 33AAAAA0000A1Z5).');
+      }
+      current.gstin = gst;
+    }
+    if (payload.pan !== undefined) {
+      var panVal = String(payload.pan).trim().toUpperCase();
+      if (panVal && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(panVal)) {
+        throw new Error('Invalid PAN format (expected 10-character PAN, e.g. AAAAA0000A).');
+      }
+      current.pan = panVal;
+    }
+    if (payload.bankName !== undefined) {
+      var bName = String(payload.bankName).trim();
+      if (bName.length > 120) throw new Error('Bank name cannot exceed 120 characters.');
+      current.bankName = bName;
+    }
+    if (payload.accountNumber !== undefined) {
+      // Preserve leading zeros by storing strictly as a trimmed string
+      var acct = String(payload.accountNumber).trim();
+      if (acct && !/^[A-Za-z0-9\- ]{4,34}$/.test(acct)) {
+        throw new Error('Invalid bank account number format.');
+      }
+      current.accountNumber = acct;
+    }
+    if (payload.ifscCode !== undefined) {
+      var ifsc = String(payload.ifscCode).trim().toUpperCase();
+      if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+        throw new Error('Invalid IFSC code format (expected 11 characters, e.g. HDFC0001234).');
+      }
+      current.ifscCode = ifsc;
+    }
+    if (payload.branch !== undefined) {
+      var br = String(payload.branch).trim();
+      if (br.length > 120) throw new Error('Branch name cannot exceed 120 characters.');
+      current.branch = br;
+    }
 
     current.updatedAt = new Date().toISOString();
+
+    if (typeof SheetRepoModule.ensureSchemaColumns === 'function') {
+      SheetRepoModule.ensureSchemaColumns(SETTINGS_SHEET);
+    }
+
+    // Format accountNumber column as plain text ('@') so leading zeros are never stripped by Sheets
+    try {
+      var settingsSheet = SheetRepoModule.getSheet(SETTINGS_SHEET);
+      var lastCol = settingsSheet.getLastColumn();
+      if (lastCol >= 1) {
+        var hdrs = settingsSheet.getRange(1, 1, 1, lastCol).getValues()[0];
+        var acctColIdx = hdrs.indexOf('accountNumber');
+        if (acctColIdx !== -1) {
+          settingsSheet.getRange(2, acctColIdx + 1, Math.max(1, settingsSheet.getLastRow()), 1).setNumberFormat('@');
+        }
+      }
+    } catch (fmtErr) {
+      // Non-fatal formatting guard
+    }
 
     SheetRepoModule.updateRow(SETTINGS_SHEET, current.id, current, undefined, {
       requireOcc: true,

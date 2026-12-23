@@ -5,6 +5,8 @@ import { Form, Input, InputNumber, Button, Card, Row, Col, Table, DatePicker, Ty
 import { EditOutlined, SaveOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useRouter, useParams } from 'next/navigation';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
 import { parseToPaise, addPaise, paiseToRupeesNumber } from '@/lib/utils/finance';
@@ -78,13 +80,26 @@ export default function EditProcessedBillPage() {
     }, 0)
   );
 
+  const draft = useAutoSaveDraft({
+    formType: 'bill_edit',
+    entityId: id,
+    form,
+    baseUpdatedAt: bill?.updatedAt || null,
+    extraData: { items },
+    enabled: Boolean(bill),
+    onRestoreExtra: (extra) => {
+      if (Array.isArray(extra.items)) {
+        setItems(extra.items as any[]);
+      }
+    },
+  });
+
   const handleSave = async () => {
     setSubmitting(true);
     try {
       const values = await form.validateFields();
-      const idempotencyKey = typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `edit-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const idempotencyKey = await draft.beginSubmission();
+      if (!idempotencyKey) return;
       const payload = {
         isProcessed: true,
         billingDate: values.billingDate.format('YYYY-MM-DD'),
@@ -94,14 +109,20 @@ export default function EditProcessedBillPage() {
         idempotencyKey,
       };
 
-      const res = await axios.put(`/api/billing/bills/${id}`, payload);
+      const res = await axios.put(`/api/billing/bills/${id}`, payload, {
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
       if (res.data && res.data.success) {
+        await draft.markSubmissionSuccess();
         message.success('Processed bill updated successfully!');
         router.push(`/billing/processed/${id}`);
       } else {
-        message.error(res.data?.message || 'Failed to update processed bill');
+        const msg = res.data?.message || 'Failed to update processed bill';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
       }
     } catch (err: any) {
+      await draft.markSubmissionFailure(err);
       message.error(err.response?.data?.message || 'Error updating bill');
     } finally {
       setSubmitting(false);
@@ -180,7 +201,15 @@ export default function EditProcessedBillPage() {
         style={{ marginBottom: 20, borderRadius: 4, background: '#FDF6E8', border: '1px solid #E8CCA1' }}
       />
 
-      <Form form={form} layout="vertical" disabled={submitting}>
+      <DraftRecoveryBanner
+        status={draft.status}
+        statusMessage={draft.statusMessage}
+        recoverableDraft={draft.recoverableDraft}
+        hasServerConflict={draft.hasServerConflict}
+        onResume={draft.resumeDraft}
+        onDiscard={draft.discardDraft}
+      />
+      <Form form={form} layout="vertical" disabled={submitting} onValuesChange={() => draft.scheduleSave()}>
         <Card title="Invoice Meta Information" style={{ borderRadius: 4, marginBottom: 20 }}>
           <Row gutter={16}>
             <Col xs={24} md={12}>

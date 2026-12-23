@@ -8,6 +8,12 @@ import { generateBillPdfBuffer, generateBillPdfBase64 } from '@/lib/server/pdf/b
 export async function GET(req: NextRequest) {
   try {
     const sessionToken = await getSessionToken();
+    if (!sessionToken) {
+      return NextResponse.json(
+        { success: false, data: null, message: 'Unauthorized session' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     const { searchParams } = new URL(req.url);
     const format = searchParams.get('format') || 'html';
     let targetBillId = searchParams.get('id') || searchParams.get('billId');
@@ -40,6 +46,7 @@ export async function GET(req: NextRequest) {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
         },
       });
     }
@@ -54,6 +61,7 @@ export async function GET(req: NextRequest) {
           headers: {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `inline; filename="Invoice_${safeNumber}.pdf"`,
+            'Cache-Control': 'no-store',
           },
         });
       } catch (pdfErr) {
@@ -63,20 +71,24 @@ export async function GET(req: NextRequest) {
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'X-PDF-Fallback': 'html',
+            'Cache-Control': 'no-store',
           },
         });
       }
     }
 
     const pdfBase64 = await generateBillPdfBase64(html);
-    return NextResponse.json({
-      success: true,
-      data: {
-        ...billData,
-        pdfBase64,
-        html,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          ...billData,
+          pdfBase64,
+          html,
+        },
       },
-    });
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Error generating bill preview';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

@@ -56,8 +56,25 @@ function testVendorSuite() {
     const fetched = VendorModule.getPayment(testPaymentId, testToken);
     TestHarness.assert(fetched.reference, 'UTR1234567890', 'Reference should match');
 
-    // Update
-    const updated = VendorModule.updatePayment(testPaymentId, { amount: 6000, reference: 'UTR99999' }, testToken);
+    // OCC: Stale timestamp must be rejected
+    let occRejected = false;
+    try {
+      VendorModule.updatePayment(
+        testPaymentId,
+        { amount: 6000, expectedUpdatedAt: '2020-01-01T00:00:00.000Z' },
+        testToken
+      );
+    } catch (e) {
+      occRejected = true;
+    }
+    TestHarness.assert(occRejected, true, 'Stale expectedUpdatedAt should be rejected by OCC');
+
+    // Update with current expectedUpdatedAt
+    const updated = VendorModule.updatePayment(
+      testPaymentId,
+      { amount: 6000, reference: 'UTR99999', expectedUpdatedAt: fetched.updatedAt },
+      testToken
+    );
     TestHarness.assert(updated.amount, 6000, 'Updated amount should be 6000');
     TestHarness.assert(updated.reference, 'UTR99999', 'Updated reference should match');
 

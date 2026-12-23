@@ -26,7 +26,18 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
+import { Tag } from 'antd';
 import { useTheme } from '@/components/providers/ThemeContext';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { buildDraftKey } from '@/lib/drafts/draftManager';
+import {
+  deleteDraftFile,
+  listDraftFiles,
+  saveDraftFile,
+  type StoredDraftFile,
+  type StoredFileStatus,
+} from '@/lib/drafts/draftStorage';
+import { createIdempotencyKey, isUncertainNetworkError } from '@/lib/utils/idempotency';
 
 const { Text, Title } = Typography;
 const { Option } = Select;
@@ -51,6 +62,9 @@ export interface PendingFileItem {
   documentNumber: string;
   expiryDate: string | null;
   notes: string;
+  status?: StoredFileStatus;
+  idempotencyKey?: string;
+  errorMessage?: string;
   base64Data?: string;
 }
 
@@ -73,19 +87,70 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 }) => {
   const { themeMode } = useTheme();
   const isDark = themeMode === 'dark';
+  const { user } = useAuth();
+  const userId = user?.id || user?.email || '';
+  const draftKey = userId && vehicleId ? buildDraftKey(userId, 'vehicle_document_upload', vehicleId) : '';
 
   const [pendingFiles, setPendingFiles] = useState<PendingFileItem[]>([]);
   const [driverName, setDriverName] = useState<string>(defaultDriverName || '');
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [recoverableFiles, setRecoverableFiles] = useState<StoredDraftFile[]>([]);
 
   React.useEffect(() => {
-    if (open) {
-      setDriverName(defaultDriverName || '');
-    }
-  }, [open, defaultDriverName]);
+    if (!open) return;
+    setDriverName(defaultDriverName || '');
+    if (!draftKey || !userId) return;
 
-  // Reset when closing
+    listDraftFiles(draftKey, userId).then((res) => {
+      if (!res.ok) {
+        setStorageWarning(res.message || 'Local file recovery storage is unavailable.');
+        return;
+      }
+      const uncompleted = (res.data || []).filter((f) => f.status !== 'uploaded');
+      setRecoverableFiles(uncompleted);
+    });
+  }, [open, defaultDriverName, draftKey, userId]);
+
+  const handleRestoreRecoverableFiles = () => {
+    if (recoverableFiles.length === 0) return;
+    const restored: PendingFileItem[] = recoverableFiles.map((rec) => {
+      const fileObj = new File([rec.blob], rec.name, {
+        type: rec.mimeType || 'application/pdf',
+      });
+      return {
+        uid: rec.fileId,
+        file: fileObj,
+        name: rec.name,
+        size: rec.size,
+        category: rec.category || 'OTHER',
+        documentNumber: '',
+        expiryDate: rec.expiryDate || null,
+        notes: '',
+        status: rec.status === 'uploading' ? 'interrupted' : rec.status,
+        idempotencyKey: rec.idempotencyKey,
+        errorMessage: rec.errorMessage,
+      };
+    });
+    setPendingFiles((prev) => {
+      const existingIds = new Set(prev.map((p) => p.uid));
+      const merged = [...prev];
+      restored.forEach((r) => {
+        if (!existingIds.has(r.uid)) merged.push(r);
+      });
+      return merged;
+    });
+    setRecoverableFiles([]);
+    message.info(`Restored ${restored.length} pending/interrupted file(s). Click Upload to retry.`);
+  };
+
+  const handleDiscardRecoverableFiles = async () => {
+    await Promise.all(recoverableFiles.map((f) => deleteDraftFile(f.fileKey)));
+    setRecoverableFiles([]);
+  };
+
+  // Reset modal visibility (preserve local IndexedDB drafts on accidental close)
   const handleCancel = () => {
     if (uploading) return;
     setPendingFiles([]);
@@ -134,8 +199,10 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
     else if (lowerName.includes('per') || lowerName.includes('state')) detectedCategory = 'STATE_PERMIT';
     else if (lowerName.includes('tax')) detectedCategory = 'TAX_TOKEN';
 
+    const uid = `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const idempotencyKey = createIdempotencyKey('doc');
     const newItem: PendingFileItem = {
-      uid: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      uid,
       file,
       name: file.name,
       size: file.size,
@@ -143,7 +210,32 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       documentNumber: '',
       expiryDate: null,
       notes: '',
+      status: 'pending',
+      idempotencyKey,
     };
+
+    if (draftKey && userId) {
+      const storeRes = await saveDraftFile({
+        fileKey: `${draftKey}::${uid}`,
+        draftKey,
+        userId,
+        fileId: uid,
+        name: file.name,
+        mimeType: file.type || 'application/pdf',
+        size: file.size,
+        category: detectedCategory,
+        status: 'pending',
+        blob: file,
+        idempotencyKey,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!storeRes.ok) {
+        setStorageWarning(
+          storeRes.message ||
+            'Could not persist file locally for refresh recovery. Keep this tab open until upload completes.'
+        );
+      }
+    }
 
     setPendingFiles((prev) => [...prev, newItem]);
     return false; // Prevent automatic antd upload
@@ -151,18 +243,43 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 
   const handleUpdateItem = (uid: string, field: keyof PendingFileItem, value: any) => {
     setPendingFiles((prev) =>
-      prev.map((item) => (item.uid === uid ? { ...item, [field]: value } : item))
+      prev.map((item) => {
+        if (item.uid !== uid) return item;
+        const updated = { ...item, [field]: value };
+        if (draftKey && userId) {
+          saveDraftFile({
+            fileKey: `${draftKey}::${uid}`,
+            draftKey,
+            userId,
+            fileId: uid,
+            name: updated.name,
+            mimeType: updated.file.type || 'application/pdf',
+            size: updated.size,
+            category: updated.category,
+            expiryDate: updated.expiryDate || undefined,
+            status: updated.status || 'pending',
+            blob: updated.file,
+            idempotencyKey: updated.idempotencyKey || createIdempotencyKey('doc'),
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
+        return updated;
+      })
     );
   };
 
   const handleRemoveItem = (uid: string) => {
     setPendingFiles((prev) => prev.filter((item) => item.uid !== uid));
+    if (draftKey) {
+      deleteDraftFile(`${draftKey}::${uid}`).catch(() => {});
+    }
   };
 
-  // Submit all pending files
+  // Submit all pending/interrupted files
   const handleUploadSubmit = async () => {
-    if (pendingFiles.length === 0) {
-      message.warning('Please select at least one document to upload.');
+    const filesToUpload = pendingFiles.filter((f) => f.status !== 'uploaded');
+    if (filesToUpload.length === 0) {
+      message.warning('Please select at least one pending document to upload.');
       return;
     }
 
@@ -170,9 +287,31 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
     setErrorMsg(null);
 
     try {
-      // Convert all files to base64
+      if (draftKey && userId) {
+        await Promise.all(
+          filesToUpload.map((item) =>
+            saveDraftFile({
+              fileKey: `${draftKey}::${item.uid}`,
+              draftKey,
+              userId,
+              fileId: item.uid,
+              name: item.name,
+              mimeType: item.file.type || 'application/pdf',
+              size: item.size,
+              category: item.category,
+              expiryDate: item.expiryDate || undefined,
+              status: 'uploading',
+              blob: item.file,
+              idempotencyKey: item.idempotencyKey || createIdempotencyKey('doc'),
+              updatedAt: new Date().toISOString(),
+            })
+          )
+        );
+      }
+
+      // Convert all pending files to base64
       const payloadFiles = await Promise.all(
-        pendingFiles.map(async (item) => {
+        filesToUpload.map(async (item) => {
           const b64 = await fileToBase64(item.file);
           return {
             category: item.category,
@@ -182,6 +321,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             documentNumber: item.documentNumber || undefined,
             expiryDate: item.expiryDate || undefined,
             notes: item.notes || undefined,
+            idempotencyKey: item.idempotencyKey,
           };
         })
       );
@@ -194,6 +334,9 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       });
 
       if (res.data?.success) {
+        if (draftKey) {
+          await Promise.all(filesToUpload.map((f) => deleteDraftFile(`${draftKey}::${f.uid}`)));
+        }
         if (res.data.data?.isPendingDriveSync || res.data.data?.isDriveAuthorized === false) {
           message.success(
             `Successfully saved ${payloadFiles.length} document(s) to secure storage!`
@@ -204,13 +347,47 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
           );
         }
         setPendingFiles([]);
+        setRecoverableFiles([]);
         onSuccess();
         onClose();
       } else {
-        setErrorMsg(res.data?.message || 'Failed to upload documents.');
+        const msg = res.data?.message || 'Failed to upload documents.';
+        setErrorMsg(msg);
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || err.message || 'Error uploading documents.');
+      const uncertain = isUncertainNetworkError(err);
+      const errText = err.response?.data?.message || err.message || 'Error uploading documents.';
+      setErrorMsg(
+        uncertain
+          ? 'Your document upload was interrupted. Your selected files are preserved locally—click Retry Upload.'
+          : errText
+      );
+      const nextStatus: StoredFileStatus = uncertain ? 'interrupted' : 'failed';
+      setPendingFiles((prev) =>
+        prev.map((p) => (p.status === 'uploaded' ? p : { ...p, status: nextStatus, errorMessage: errText }))
+      );
+      if (draftKey && userId) {
+        await Promise.all(
+          filesToUpload.map((item) =>
+            saveDraftFile({
+              fileKey: `${draftKey}::${item.uid}`,
+              draftKey,
+              userId,
+              fileId: item.uid,
+              name: item.name,
+              mimeType: item.file.type || 'application/pdf',
+              size: item.size,
+              category: item.category,
+              expiryDate: item.expiryDate || undefined,
+              status: nextStatus,
+              blob: item.file,
+              idempotencyKey: item.idempotencyKey || createIdempotencyKey('doc'),
+              errorMessage: errText,
+              updatedAt: new Date().toISOString(),
+            })
+          )
+        );
+      }
     } finally {
       setUploading(false);
     }
@@ -235,7 +412,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       onCancel={handleCancel}
       footer={null}
       width={780}
-      destroyOnClose
+      destroyOnHidden
       title={
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
           <CloudUploadOutlined style={{ color: '#0284C7', fontSize: 22, marginTop: 2 }} />
@@ -268,29 +445,40 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       }
     >
       <div style={{ marginTop: 12 }}>
+        {storageWarning && (
+          <Alert
+            type="warning"
+            showIcon
+            closable
+            onClose={() => setStorageWarning(null)}
+            message="Local File Recovery Warning"
+            description={storageWarning}
+            style={{ marginBottom: 12 }}
+          />
+        )}
+        {recoverableFiles.length > 0 && (
+          <Alert
+            type="info"
+            showIcon
+            message={`${recoverableFiles.length} pending or interrupted document(s) found on this device`}
+            description="These files were preserved locally before an earlier refresh or network interruption. Restore them to retry uploading without re-selecting."
+            action={
+              <Space>
+                <Button size="small" type="primary" onClick={handleRestoreRecoverableFiles}>
+                  Restore Files
+                </Button>
+                <Button size="small" onClick={handleDiscardRecoverableFiles}>
+                  Discard
+                </Button>
+              </Space>
+            }
+            style={{ marginBottom: 12 }}
+          />
+        )}
         {errorMsg && (
           <Alert
             message={isAuthError ? 'Google Drive One-Time Authorization Required' : 'Upload Failed'}
-            description={
-              isAuthError ? (
-                <div>
-                  <p style={{ margin: '4px 0 8px 0' }}>
-                    Google Apps Script requires a one-time permission grant from the Google account owner to create folders and upload files into Google Drive.
-                  </p>
-                  <Button
-                    type="primary"
-                    size="small"
-                    href="https://script.google.com/d/1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs/edit"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Authorize in Apps Script (Click Run on authorizeDriveAccess)
-                  </Button>
-                </div>
-              ) : (
-                errorMsg
-              )
-            }
+            description={errorMsg}
             type={isAuthError ? 'warning' : 'error'}
             showIcon
             closable

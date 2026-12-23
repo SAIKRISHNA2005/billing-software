@@ -80,12 +80,26 @@ function formatDateDDMMYYYY(dateStr?: string): string {
   }
 }
 
+export class InvalidBillIdentifierError extends Error {
+  constructor(message = 'A valid bill identifier (ID or Bill Number) is required.') {
+    super(message);
+    this.name = 'InvalidBillIdentifierError';
+  }
+}
+
+export class BillNotFoundError extends Error {
+  constructor(identifier: string) {
+    super(`Bill or Invoice "${identifier}" could not be found.`);
+    this.name = 'BillNotFoundError';
+  }
+}
+
 /**
  * Maps raw bill and enquiry records from Excel / Backend into a clean BillData object
  */
 export async function mapBillData(billIdentifier: string, sessionToken?: string | null): Promise<BillData> {
   if (!billIdentifier || !billIdentifier.trim()) {
-    throw new Error('A valid bill identifier (ID or Bill Number) is required.');
+    throw new InvalidBillIdentifierError();
   }
 
   const cleanIdentifier = billIdentifier.trim();
@@ -180,7 +194,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
   }
 
   if (!bill) {
-    throw new Error(`Bill or Invoice "${cleanIdentifier}" could not be found.`);
+    throw new BillNotFoundError(cleanIdentifier);
   }
 
   // 2. Fetch Linked Enquiries
@@ -325,7 +339,42 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
   });
 
   const truckNumbers = Array.from(truckNumbersSet);
-  const containerNumbers = Array.from(containerNumbersSet);
+  const containerNumbers: string[] = Array.from(containerNumbersSet);
+  const containersTable: Array<{ vehicleNumber: string; containerNumber: string; sealNumber?: string; enquiryRef?: string }> = [];
+  linkedEnquiries.forEach((e) => {
+    const enqRef = String(e.transactionNumber || e.enquiryNumber || e.id || '');
+    const vNo = e.vehicleNo || e.vehicleNumber || (e.vehicleId ? vehicleMap.get(e.vehicleId) : undefined) || '-';
+    const cNo = e.containerNo || e.containerNumber || (e.containerId ? containerMap.get(e.containerId) : undefined) || '-';
+    const rawC = extractContainersFromEnquiry(e);
+    if (rawC.length > 0) {
+      rawC.forEach((rc) => {
+        containersTable.push({
+          vehicleNumber: rc.vehicleNumber || vNo || '-',
+          containerNumber: rc.containerNumber || cNo || '-',
+          sealNumber: rc.sealNumber || e.sealNumber || '-',
+          enquiryRef: enqRef || '-',
+        });
+      });
+    } else {
+      containersTable.push({
+        vehicleNumber: vNo || '-',
+        containerNumber: cNo || '-',
+        sealNumber: e.sealNumber || '-',
+        enquiryRef: enqRef || '-',
+      });
+    }
+  });
+  if (containersTable.length === 0 && (truckNumbers.length > 0 || containerNumbers.length > 0)) {
+    const maxLen = Math.max(truckNumbers.length, containerNumbers.length);
+    for (let i = 0; i < maxLen; i++) {
+      containersTable.push({
+        vehicleNumber: truckNumbers[i] || truckNumbers[0] || '-',
+        containerNumber: containerNumbers[i] || containerNumbers[0] || '-',
+        sealNumber: '-',
+        enquiryRef: '-',
+      });
+    }
+  }
 
   // Helper to format currency inside formulas
   const formatINR = (val: number) =>
@@ -403,12 +452,6 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
       const descriptionHtml = `
         <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-          <thead>
-            <tr>
-              <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-              <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-            </tr>
-          </thead>
           <tbody>
             ${pairs.map((p) => `
               <tr>
@@ -420,10 +463,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         </table>
       `.trim();
 
-      const plainDescription = [
-        'TRUCK NUMBER\tCONTAINER NUMBER',
-        ...pairs.map((p) => `${p.truck}\t${p.container}`),
-      ].join('\n');
+      const plainDescription = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
       const freightFormula = freightAmt > 0 ? `${count} X ${formatINR(unitRate)}` : '-';
 
@@ -547,12 +587,6 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
       const standaloneDescHtml = `
         <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-          <thead>
-            <tr>
-              <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-              <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-            </tr>
-          </thead>
           <tbody>
             ${standalonePairs.map((p) => `
               <tr>
@@ -564,10 +598,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         </table>
       `.trim();
 
-      const standalonePlainDesc = [
-        'TRUCK NUMBER\tCONTAINER NUMBER',
-        ...standalonePairs.map((p) => `${p.truck}\t${p.container}`),
-      ].join('\n');
+      const standalonePlainDesc = standalonePairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
       standaloneItems.forEach((it) => {
         const amt = Number(it.amount) || 0;
@@ -605,12 +636,6 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     const itemDescHtml = `
       <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-        <thead>
-          <tr>
-            <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-            <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-          </tr>
-        </thead>
         <tbody>
           ${pairs.map((p) => `
             <tr>
@@ -622,10 +647,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
       </table>
     `.trim();
 
-    const itemPlainDesc = [
-      'TRUCK NUMBER\tCONTAINER NUMBER',
-      ...pairs.map((p) => `${p.truck}\t${p.container}`),
-    ].join('\n');
+    const itemPlainDesc = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
     rawItems.forEach((it) => {
       const amt = Number(it.amount) || 0;
@@ -682,12 +704,6 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     const descriptionHtml = `
       <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-        <thead>
-          <tr>
-            <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-            <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-          </tr>
-        </thead>
         <tbody>
           ${pairs.map((p) => `
             <tr>
@@ -699,10 +715,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
       </table>
     `.trim();
 
-    const plainDescription = [
-      'TRUCK NUMBER\tCONTAINER NUMBER',
-      ...pairs.map((p) => `${p.truck}\t${p.container}`),
-    ].join('\n');
+    const plainDescription = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
     charges.push({
       sNo: currentSNo++,
@@ -728,6 +741,38 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
   // 6. Number to words
   const totalInWords = numberToWordsINR(finalGrandTotal);
 
+  // 6b. Resolve Company Profile from historical snapshot (immutable) or live settings
+  let snapshot: Record<string, any> | null = null;
+  if (bill.companySnapshotJson && typeof bill.companySnapshotJson === 'string') {
+    try {
+      snapshot = JSON.parse(bill.companySnapshotJson);
+    } catch {}
+  } else if (bill.companySnapshot && typeof bill.companySnapshot === 'object') {
+    snapshot = bill.companySnapshot;
+  }
+
+  let liveSettings: Record<string, any> = {};
+  try {
+    const sRes = await callAppsScript<any>('settings.get', {}, sessionToken);
+    if (sRes.success && sRes.data) {
+      liveSettings = sRes.data;
+    }
+  } catch {}
+
+  const resolvedCompany = {
+    id: bill.companyId || snapshot?.companyId || 'CMP-001',
+    name: snapshot?.companyName || bill.companyName || liveSettings.companyName || '',
+    address: snapshot?.address ?? liveSettings.address ?? '',
+    gstin: snapshot?.gstin ?? liveSettings.gstin ?? '',
+    pan: snapshot?.pan ?? liveSettings.pan ?? '',
+    phone: snapshot?.phone ?? liveSettings.phone ?? '',
+    email: snapshot?.email ?? liveSettings.email ?? '',
+    bankName: snapshot?.bankName ?? liveSettings.bankName ?? '',
+    accountNo: String(snapshot?.accountNumber ?? liveSettings.accountNumber ?? ''),
+    ifscCode: snapshot?.ifscCode ?? liveSettings.ifscCode ?? '',
+    branch: snapshot?.branch ?? liveSettings.branch ?? '',
+  };
+
   return {
     id: bill.id,
     billNumber: bill.billNumber || bill.id,
@@ -744,19 +789,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
       pan: clientPan,
     },
 
-    company: {
-      id: bill.companyId || 'CMP-001',
-      name: bill.companyName || 'SRI PONNIAMMAN TRANS',
-      address: 'No. 12/1, Coral Merchant Street, Chennai - 600 001.',
-      gstin: '33ASLPD2964M1ZH',
-      pan: 'ASLPD2964M',
-      phone: 'Tel: 42061100, Cell: 99417 80675',
-      email: 'dharmasriponniammantrans@gmail.com',
-      bankName: 'HDFC BANK',
-      accountNo: '50200012345678',
-      ifscCode: 'HDFC0001234',
-      branch: 'PARRYS, CHENNAI',
-    },
+    company: resolvedCompany,
 
     loadType,
     containerFrom,
@@ -768,6 +801,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     truckNumbers,
     containerNumbers,
+    containersTable,
 
     charges,
 

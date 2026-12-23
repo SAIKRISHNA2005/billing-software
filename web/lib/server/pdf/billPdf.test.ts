@@ -486,7 +486,7 @@ describe('Bill PDF System Tests', () => {
           freightCharges: 30000,
           freightFormula: '1 X 30,000.00',
           haltingCharges: 2000,
-          haltingFormula: null,
+          haltingFormula: undefined,
           otherCharges: null,
           advance: 3000,
           customCharges: [
@@ -637,9 +637,9 @@ describe('Bill PDF System Tests', () => {
     expect(html).toContain('Toll Charges<br>(INR)');
     expect(html).toContain('Escort Charges<br>(INR)');
 
-    // Verify row description strictly formats TRUCK NUMBER and CONTAINER NUMBER table
-    expect(html).toContain('TRUCK NUMBER');
-    expect(html).toContain('CONTAINER NUMBER');
+    // Verify TRUCK NUMBER / CONTAINER NUMBER header appears ONLY on the first item (never repeated on item 2+)
+    expect((html.match(/TRUCK NUMBER/g) || []).length).toBe(1);
+    expect((html.match(/CONTAINER NUMBER/g) || []).length).toBe(1);
     expect(html).toContain('TN20BZ4732');
     expect(html).toContain('TEMU6210099');
 
@@ -687,5 +687,63 @@ describe('Bill PDF System Tests', () => {
     const pageCount = (buffer.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
     expect(pageCount).toBe(1);
   }, 30000);
+
+  it('renders custom company tax/bank profile with leading-zero account number and no hardcoded fallback', () => {
+    const customBankBill: BillData = {
+      ...TEST_BILL_FIXTURE,
+      company: {
+        id: 'CMP-QA',
+        name: 'QA LOGISTICS PVT LTD',
+        address: '100 Port Road',
+        gstin: '33ABCDE1234F1Z5',
+        pan: 'ABCDE1234F',
+        bankName: 'STATE BANK OF INDIA',
+        accountNo: '0009876543210',
+        ifscCode: 'SBIN0001234',
+        branch: 'HARBOUR BRANCH',
+      },
+      containersTable: [
+        { vehicleNumber: 'TN01AB1234', containerNumber: 'MSCU1111111', sealNumber: 'SEAL01', enquiryRef: 'ENQ-101' },
+        { vehicleNumber: 'TN01AB1234', containerNumber: 'MSCU2222222', sealNumber: '', enquiryRef: 'ENQ-101' },
+        { vehicleNumber: 'TN02CD5678', containerNumber: 'MSCU3333333', sealNumber: 'SEAL03', enquiryRef: 'ENQ-102' },
+      ],
+    };
+
+    const html = generateBillHtml(customBankBill);
+    expect(html).toContain('33ABCDE1234F1Z5');
+    expect(html).toContain('ABCDE1234F');
+    expect(html).toContain('STATE BANK OF INDIA');
+    expect(html).toContain('0009876543210');
+    expect(html).toContain('SBIN0001234');
+    expect(html).toContain('HARBOUR BRANCH');
+    expect(html).toContain('FOR SRI PONNIAMMAN TRANS');
+    expect(html).not.toContain('HDFC0001234');
+    expect(html).not.toContain('50200012345678');
+
+    // Verify TRUCK NUMBER / CONTAINER NUMBER header appears ONLY once on the first item even with multiple rows
+    expect((html.match(/TRUCK NUMBER/g) || []).length).toBe(1);
+    expect((html.match(/CONTAINER NUMBER/g) || []).length).toBe(1);
+  });
+
+  it('handles blank optional tax/bank fields gracefully without hardcoded HDFC defaults', () => {
+    const blankProfileBill: BillData = {
+      ...TEST_BILL_FIXTURE,
+      company: {
+        id: 'CMP-BLANK',
+        name: 'MINIMAL TRANSPORT',
+        address: '',
+        gstin: '',
+        pan: '',
+        bankName: '',
+        accountNo: '',
+        ifscCode: '',
+        branch: '',
+      },
+    };
+    const html = generateBillHtml(blankProfileBill);
+    expect(html).not.toContain('33ASLPD2964M1ZH');
+    expect(html).not.toContain('HDFC BANK');
+    expect(html).not.toContain('50200012345678');
+  });
 });
 

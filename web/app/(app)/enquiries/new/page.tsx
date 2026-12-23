@@ -16,10 +16,12 @@ export default function NewEnquiryPage() {
   const [successModalOpen, setSuccessModalOpen] = useState(false);
   const [createdResult, setCreatedResult] = useState<{ id: string; transactionNumber: string; invoiceNumber?: string } | null>(null);
 
-  const handleSubmit = async (values: Record<string, any>) => {
+  const handleSubmit = async (values: Record<string, any>, options?: { idempotencyKey?: string }) => {
     setSubmitting(true);
     try {
-      const res = await apiClient.post<any>('/enquiries', values);
+      const res = await apiClient.post<any>('/enquiries', values, {
+        headers: options?.idempotencyKey ? { 'x-idempotency-key': options.idempotencyKey } : undefined,
+      });
 
       if (res.data.success && res.data.data?.enquiry) {
         setCreatedResult({
@@ -29,11 +31,14 @@ export default function NewEnquiryPage() {
         });
         setSuccessModalOpen(true);
       } else {
-        message.error(res.data.message || 'Failed to create enquiry');
+        const msg = res.data.message || 'Failed to create enquiry';
+        message.error(msg);
+        throw new Error(msg);
       }
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Failed to create enquiry';
       message.error(msg);
+      throw err;
     } finally {
       setSubmitting(false);
     }

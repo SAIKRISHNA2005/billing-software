@@ -40,6 +40,19 @@ export async function POST(req: NextRequest) {
     }
 
     const payload = await req.json();
+    if (!Array.isArray(payload?.enquiryIds) || payload.enquiryIds.length === 0) {
+      return NextResponse.json(
+        { success: false, message: 'At least one enquiryId is required to create a bill.' },
+        { status: 400 }
+      );
+    }
+    const normalizedIds = payload.enquiryIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+    if (normalizedIds.length !== payload.enquiryIds.length || new Set(normalizedIds).size !== normalizedIds.length) {
+      return NextResponse.json(
+        { success: false, message: 'Duplicate or empty enquiryIds are not permitted in a bill.' },
+        { status: 400 }
+      );
+    }
     const idempotencyKey = payload.idempotencyKey || req.headers.get('x-idempotency-key') || undefined;
     const result = (await callAppsScript('bill.create', { ...payload, idempotencyKey }, sessionToken)) as any;
     if (result.success && result.data && (result.data.status === 'PROCESSED' || payload.status === 'PROCESSED')) {

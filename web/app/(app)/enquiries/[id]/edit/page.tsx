@@ -37,15 +37,16 @@ export default function EditEnquiryPage({ params }: PageProps) {
           const drv = responseData.data.driver;
           const con = responseData.data.container;
 
-          // Merge fields for the form
+          // Merge fields for the form (preserve enquiry's authoritative updatedAt for OCC!)
           const merged = {
             ...enq,
             vehicleNumber: veh?.vehicleNumber || enq.vehicleNumber,
             driverName: drv?.name || enq.driverName,
-            driverPhone: drv?.phone || enq.driverPhone,
+            driverPhone: drv?.phone !== undefined && drv?.phone !== null ? String(drv.phone) : enq.driverPhone,
             containerNumber: con?.containerNumber || enq.containerNumber,
             containerType: con?.containerType,
             ...mov,
+            updatedAt: enq.updatedAt,
           };
           setInitialData(merged);
         } else {
@@ -68,7 +69,7 @@ export default function EditEnquiryPage({ params }: PageProps) {
       if (fresh.data?.success && fresh.data?.data) {
         setInitialData(fresh.data.data.enquiry || fresh.data.data);
       }
-      return;
+      throw new Error('Enquiry version unavailable');
     }
     setSubmitting(true);
     try {
@@ -80,7 +81,9 @@ export default function EditEnquiryPage({ params }: PageProps) {
         message.success('Enquiry updated successfully');
         router.push(`/enquiries/${id}`);
       } else {
-        message.error(res.data.message || 'Failed to update enquiry');
+        const msg = res.data.message || 'Failed to update enquiry';
+        message.error(msg);
+        throw new Error(msg);
       }
     } catch (err: any) {
       if (err.response?.status === 409) {
@@ -94,10 +97,11 @@ export default function EditEnquiryPage({ params }: PageProps) {
             setInitialData(fresh.data.data.enquiry || fresh.data.data);
           }
         }
-        return;
+        throw err;
       }
       const msg = err.response?.data?.message || err.message || 'Failed to update enquiry';
       message.error(msg);
+      throw err;
     } finally {
       setSubmitting(false);
     }

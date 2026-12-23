@@ -65,7 +65,7 @@ export default function CompletedJobsPage() {
   // Pagination & Sorting
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [sortField, setSortField] = useState('completedAt');
+  const [sortField, setSortField] = useState('updatedAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Filters

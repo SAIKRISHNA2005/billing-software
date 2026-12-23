@@ -5,6 +5,8 @@ import { Card, Row, Col, Table, Tag, Button, Typography, Space, Descriptions, Mo
 import { FileTextOutlined, ArrowLeftOutlined, EditOutlined, DownloadOutlined, DollarOutlined, PrinterOutlined, EyeOutlined } from '@ant-design/icons';
 import { useRouter, useParams } from 'next/navigation';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
 import { useTheme } from '@/components/providers/ThemeContext';
@@ -119,9 +121,18 @@ export default function ProcessedBillDetailPage() {
     }
   };
 
+  const draft = useAutoSaveDraft({
+    formType: 'bill_payment',
+    entityId: id,
+    form,
+    enabled: paymentModalVisible,
+  });
+
   const handleRecordPayment = async (values: any) => {
     setRecordingPayment(true);
     try {
+      const idempotencyKey = await draft.beginSubmission();
+      if (!idempotencyKey) return;
       const payload = {
         billId: id,
         amount: values.amount,
@@ -131,16 +142,22 @@ export default function ProcessedBillDetailPage() {
         notes: values.notes,
       };
 
-      const res = await axios.post('/api/billing/payments', payload);
+      const res = await axios.post('/api/billing/payments', payload, {
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
       if (res.data && res.data.success) {
+        await draft.markSubmissionSuccess();
         message.success('Client payment recorded successfully!');
         setPaymentModalVisible(false);
         form.resetFields();
         fetchBillDetail();
       } else {
-        message.error(res.data?.message || 'Failed to record payment');
+        const msg = res.data?.message || 'Failed to record payment';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
       }
     } catch (err: any) {
+      await draft.markSubmissionFailure(err);
       message.error(err.response?.data?.message || 'Error recording payment');
     } finally {
       setRecordingPayment(false);
@@ -376,7 +393,15 @@ export default function ProcessedBillDetailPage() {
         confirmLoading={recordingPayment}
         okText="Save Payment"
       >
-        <Form form={form} layout="vertical" onFinish={handleRecordPayment}>
+        <DraftRecoveryBanner
+          status={draft.status}
+          statusMessage={draft.statusMessage}
+          recoverableDraft={draft.recoverableDraft}
+          hasServerConflict={draft.hasServerConflict}
+          onResume={draft.resumeDraft}
+          onDiscard={draft.discardDraft}
+        />
+        <Form form={form} layout="vertical" onFinish={handleRecordPayment} onValuesChange={() => draft.scheduleSave()}>
           <Form.Item
             name="amount"
             label="Payment Amount (₹)"

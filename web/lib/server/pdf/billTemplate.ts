@@ -199,9 +199,25 @@ export function generateBillHtml(data: BillData): string {
     const isLast = idx === rawCharges.length - 1;
     const rowBottomBorder = isLast ? 'border-bottom: none !important;' : 'border-bottom: 1px solid #000;';
 
-    // Strictly ensure the description column ONLY contains the mapped TRUCK NUMBER and CONTAINER NUMBER table
+    // Show TRUCK NUMBER / CONTAINER NUMBER header ONLY for the first item (idx === 0);
+    // for subsequent items (idx > 0), omit the header and show only the item rows.
+    const descTableThead = idx === 0
+      ? `<thead>
+          <tr>
+            <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap; width: 48%;">TRUCK NUMBER</th>
+            <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap; width: 52%;">CONTAINER NUMBER</th>
+          </tr>
+        </thead>`
+      : '';
+
     let renderedDesc = row.descriptionHtml;
-    if (!renderedDesc || !renderedDesc.includes('CONTAINER NUMBER')) {
+    if (renderedDesc && renderedDesc.includes('<table')) {
+      // Strip any existing <thead> first, then inject header ONLY on first item (idx === 0)
+      const withoutThead = renderedDesc.replace(/<thead>[\s\S]*?<\/thead>/gi, '');
+      renderedDesc = idx === 0
+        ? withoutThead.replace(/<tbody>/i, `${descTableThead}\n<tbody>`)
+        : withoutThead;
+    } else {
       const tNums = data.truckNumbers || [];
       const cNums = data.containerNumbers || [];
       const maxLen = Math.max(tNums.length, cNums.length);
@@ -215,17 +231,12 @@ export function generateBillHtml(data: BillData): string {
         }
         renderedDesc = `
           <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-            <thead>
-              <tr>
-                <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-                <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-              </tr>
-            </thead>
+            ${descTableThead}
             <tbody>
               ${pairs.map((p) => `
                 <tr>
-                  <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
-                  <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
+                  <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap; width: 48%;">${p.truck}</td>
+                  <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap; width: 52%;">${p.container}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -237,19 +248,14 @@ export function generateBillHtml(data: BillData): string {
           const dataRows = lines.slice(1);
           renderedDesc = `
             <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-              <thead>
-                <tr>
-                  <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-                  <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-                </tr>
-              </thead>
+              ${descTableThead}
               <tbody>
                 ${dataRows.map(dr => {
                   const parts = dr.split(/\t|\s{2,}/);
                   return `
                     <tr>
-                      <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${parts[0] || '-'}</td>
-                      <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${parts[1] || '-'}</td>
+                      <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap; width: 48%;">${parts[0] || '-'}</td>
+                      <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap; width: 52%;">${parts[1] || '-'}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -258,20 +264,9 @@ export function generateBillHtml(data: BillData): string {
           `.trim();
         } else {
           renderedDesc = `
-            <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-              <thead>
-                <tr>
-                  <th style="border: none; text-align: left; padding: 0 14px 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">TRUCK NUMBER</th>
-                  <th style="border: none; text-align: left; padding: 0 0 4px 0; font-weight: 800; font-size: 11px; color: #000; letter-spacing: 0.3px; white-space: nowrap;">CONTAINER NUMBER</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">-</td>
-                  <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">-</td>
-                </tr>
-              </tbody>
-            </table>
+            <div style="font-size: 11px; font-weight: 600; color: #111; word-break: break-word;">
+              ${row.description ? row.description : '-'}
+            </div>
           `.trim();
         }
       }
@@ -803,20 +798,20 @@ export function generateBillHtml(data: BillData): string {
       <div class="bottom-section">
         <!-- GST & BANK DETAILS (Bottom Left) -->
         <div class="gst-pan-box">
-          <div style="font-weight: bold; font-size: 11.5px; margin-bottom: 5px; text-transform: uppercase;">GST & Bank Details</div>
-          <div style="display: grid; grid-template-columns: 85px auto; row-gap: 2.5px; font-size: 11px;">
-            <div style="font-weight: bold;">GST NO</div>
-            <div>: ${data.company.gstin || '33ASLPD2964M1ZH'}</div>
-            <div style="font-weight: bold;">PAN NO</div>
-            <div>: ${data.company.pan || 'ASLPD2964M'}</div>
+          <div style="font-weight: bold; font-size: 11.5px; margin-bottom: 5px; text-transform: uppercase;">Tax Registration &amp; Bank Details</div>
+          <div style="display: grid; grid-template-columns: 92px auto; row-gap: 2.5px; font-size: 11px;">
+            <div style="font-weight: bold;">GSTIN</div>
+            <div>: ${data.company.gstin || '-'}</div>
+            <div style="font-weight: bold;">PAN</div>
+            <div>: ${data.company.pan || '-'}</div>
             <div style="font-weight: bold;">BANK NAME</div>
-            <div>: ${data.company.bankName || 'HDFC BANK'}</div>
+            <div>: ${data.company.bankName || '-'}</div>
             <div style="font-weight: bold;">A/C NO</div>
-            <div>: ${data.company.accountNo || '50200012345678'}</div>
+            <div>: ${data.company.accountNo || '-'}</div>
             <div style="font-weight: bold;">IFSC CODE</div>
-            <div>: ${data.company.ifscCode || 'HDFC0001234'}</div>
+            <div>: ${data.company.ifscCode || '-'}</div>
             <div style="font-weight: bold;">BRANCH</div>
-            <div>: ${data.company.branch || 'PARRYS, CHENNAI'}</div>
+            <div>: ${data.company.branch || '-'}</div>
           </div>
           <!-- Generous empty space below GST & Bank details inside box -->
           <div style="height: 6px;"></div>
@@ -824,7 +819,7 @@ export function generateBillHtml(data: BillData): string {
 
         <!-- SEAL & SIGNATURE (Bottom Right) -->
         <div class="seal-sign-box" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 3px 6px; min-height: 105px;">
-          <!-- Top: Company Name in BOLD with minimal space below -->
+          <!-- Top: Fixed template signatory header in BOLD with minimal space below -->
           <div style="font-weight: 800; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.2px; color: #000; margin: 0 0 1px 0; line-height: 1.1;">
             FOR SRI PONNIAMMAN TRANS
           </div>

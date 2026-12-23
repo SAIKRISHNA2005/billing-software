@@ -99,7 +99,17 @@ export default function PendingBillsPage() {
         params: p,
       });
       if (res.data && res.data.success) {
-        setItems(res.data.data.items || []);
+        const nextItems: PendingBillRow[] = res.data.data.items || [];
+        setItems(nextItems);
+        // Clear any selected rows when filter/refresh removes them or makes them empty
+        if (nextItems.length === 0) {
+          setSelectedRowKeys([]);
+          setSelectedRows([]);
+        } else {
+          const validIds = new Set(nextItems.map((it) => it.enquiryId));
+          setSelectedRowKeys((prev) => prev.filter((k) => validIds.has(String(k))));
+          setSelectedRows((prev) => prev.filter((r) => validIds.has(r.enquiryId)));
+        }
         if (res.data.data.companies && Array.isArray(res.data.data.companies) && res.data.data.companies.length > 0) {
           setCompanies(res.data.data.companies);
           setCachedCompanies(res.data.data.companies);
@@ -304,7 +314,18 @@ export default function PendingBillsPage() {
 
   const rowSelection = {
     selectedRowKeys,
+    preserveSelectedRowKeys: true,
     onChange: (keys: React.Key[], rows: PendingBillRow[]) => {
+      // Enforce strict same-company AND same-client compatibility
+      if (rows.length > 1) {
+        const baseCompany = rows[0].companyId;
+        const baseClient = rows[0].clientId;
+        const incompatible = rows.find((r) => r.companyId !== baseCompany || r.clientId !== baseClient);
+        if (incompatible) {
+          message.warning('Bulk billing requires all selected jobs to belong to the same Company and Client.');
+          return;
+        }
+      }
       setSelectedRowKeys(keys);
       setSelectedRows(rows);
     },
@@ -601,17 +622,18 @@ export default function PendingBillsPage() {
               Create Bill ({selectedRows.length})
             </Button>
           ) : (
-            <Tooltip title="Select consignments using the checkboxes on the left to bill in batch, or click to open Bill Creation">
+            <Tooltip
+              title={
+                items.length === 0
+                  ? 'No pending consignments available to bill'
+                  : 'Select one or more compatible consignments using the checkboxes to create a bill'
+              }
+            >
               <Button
                 type="primary"
                 icon={<FileAddOutlined />}
                 size="large"
-                style={{
-                  backgroundColor: isDark ? '#2563EB' : '#1D4ED8',
-                  borderColor: isDark ? '#2563EB' : '#1D4ED8',
-                  fontWeight: 600,
-                }}
-                onClick={() => router.push('/billing/create')}
+                disabled
               >
                 Create Bill
               </Button>
@@ -624,10 +646,21 @@ export default function PendingBillsPage() {
         <Alert
           message={
             <span>
-              Selected <strong>{selectedRows.length}</strong> enquiry jobs for{' '}
+              Selected <strong>{selectedRows.length}</strong> enquiry job{selectedRows.length > 1 ? 's' : ''} for{' '}
               <strong>{selectedRows[0].companyName}</strong> / <strong>{selectedRows[0].clientName}</strong>.{' '}
               Total Suggested Amount: <strong>{formatCurrencyINR(totalSelectedAmount)}</strong>
             </span>
+          }
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                setSelectedRowKeys([]);
+                setSelectedRows([]);
+              }}
+            >
+              Clear Selection
+            </Button>
           }
           type="info"
           showIcon

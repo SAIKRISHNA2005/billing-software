@@ -212,11 +212,16 @@ export default function PendingJobsPage() {
     try {
       // 1. If portOutTime not present on record, save it first
       if (portOutTime) {
+        const expectedUpdatedAt = (selectedRecord as any).movement?.updatedAt || (selectedRecord as any).updatedAt;
+        if (!expectedUpdatedAt) {
+          throw new Error('Movement version is unavailable. Please refresh pending jobs and retry.');
+        }
         const timeFormatted = portOutTime.format('DD-MM-YYYY hh:mm A');
         const movRes = await apiClient.patch<any>(`/enquiries/${selectedRecord.id}/movement`, {
           portOutTime: timeFormatted,
           shippingStatus: 'COMPLETED',
           movementStatus: 'MOVED',
+          expectedUpdatedAt,
         });
         if (!movRes.data?.success) {
           throw new Error(movRes.data?.message || 'Failed to update Port Gate-Out time');

@@ -106,6 +106,9 @@ var BillingModule = (function () {
       var freight = FinanceUtils.paiseToRupeesNumber(freightPaise);
       var halting = FinanceUtils.paiseToRupeesNumber(haltingPaise);
       var otherCharges = FinanceUtils.paiseToRupeesNumber(otherPaise);
+      var advanceAmount = FinanceUtils.paiseToRupeesNumber(advancePaise);
+      var extraAdvance = FinanceUtils.paiseToRupeesNumber(extraAdvancePaise);
+      var totalAdvance = FinanceUtils.paiseToRupeesNumber(totalAdvancePaise);
       var suggestedAmount = FinanceUtils.paiseToRupeesNumber(suggestedPaise);
 
       return {
@@ -242,16 +245,29 @@ var BillingModule = (function () {
     // Historical billing rule: company and client records must exist, and their IDs must match
     // the already-COMPLETED unbilled enquiries below (allowing billing after master deactivation).
     var company = SheetRepoModule.getRowById('companies', payload.companyId);
-    if (!company) {
-      var cmpErr = new Error('Referenced company ID "' + payload.companyId + '" does not exist.');
+    if (!company || company.deletedAt) {
+      var cmpErr = new Error('Referenced company ID "' + payload.companyId + '" does not exist or is deleted.');
       cmpErr.code = 'INVALID_REFERENCE';
       throw cmpErr;
     }
     var client = SheetRepoModule.getRowById('clients', payload.clientId);
-    if (!client) {
-      var cliErr = new Error('Referenced client ID "' + payload.clientId + '" does not exist.');
+    if (!client || client.deletedAt) {
+      var cliErr = new Error('Referenced client ID "' + payload.clientId + '" does not exist or is deleted.');
       cliErr.code = 'INVALID_REFERENCE';
       throw cliErr;
+    }
+
+    // Reject duplicate enquiryIds in bulk/single bill creation
+    var seenEnqIds = {};
+    for (var ei = 0; ei < payload.enquiryIds.length; ei++) {
+      var rawEnqId = String(payload.enquiryIds[ei] || '').trim();
+      if (!rawEnqId) {
+        throw new Error('Blank enquiry ID is not permitted in bill creation.');
+      }
+      if (seenEnqIds[rawEnqId]) {
+        throw new Error('Duplicate enquiry ID "' + rawEnqId + '" is not permitted in a single bill.');
+      }
+      seenEnqIds[rawEnqId] = true;
     }
 
     var hasJournal = typeof OperationJournalModule !== 'undefined' && Boolean(sagaOpts.operationId);
@@ -413,6 +429,34 @@ var BillingModule = (function () {
       if (typeof sagaOpts.onAfterJournalReserve === 'function') sagaOpts.onAfterJournalReserve(billId, opId);
     }
 
+    var companySnapshotJson = '';
+    try {
+      if (typeof SettingsModule !== 'undefined' && typeof SettingsModule.getSettings === 'function') {
+        var prof = SettingsModule.getSettings();
+        companySnapshotJson = JSON.stringify({
+          companyId: payload.companyId,
+          companyName: company.name || prof.companyName || '',
+          address: prof.address || '',
+          phone: prof.phone || '',
+          email: prof.email || '',
+          gstin: prof.gstin || '',
+          pan: prof.pan || '',
+          bankName: prof.bankName || '',
+          accountNumber: prof.accountNumber !== undefined && prof.accountNumber !== null ? String(prof.accountNumber) : '',
+          ifscCode: prof.ifscCode || '',
+          branch: prof.branch || '',
+          capturedAt: now,
+        });
+      }
+    } catch (snapErr) {
+      // Non-fatal fallback
+    }
+
+    // Ensure additive schema columns (e.g. companySnapshotJson) exist before writing
+    if (typeof SheetRepoModule.ensureSchemaColumns === 'function') {
+      SheetRepoModule.ensureSchemaColumns(BILLS_SHEET);
+    }
+
     // Step 6: Create draft bill header (idempotent if resuming)
     var existingHeader = SheetRepoModule.getRowById(BILLS_SHEET, billId);
     if (!existingHeader) {
@@ -427,6 +471,7 @@ var BillingModule = (function () {
         clientId: payload.clientId,
         totalAmount: totalAmount,
         remarks: payload.remarks || '',
+        companySnapshotJson: companySnapshotJson,
         processedAt: '',
         createdAt: now,
         updatedAt: now,
@@ -695,6 +740,34 @@ var BillingModule = (function () {
       var billNumber = nextSeq + '/' + fy;
       var now = new Date().toISOString();
 
+      var snapshotJson = bill.companySnapshotJson || '';
+      if (!snapshotJson) {
+        try {
+          if (typeof SettingsModule !== 'undefined' && typeof SettingsModule.getSettings === 'function') {
+            var pSet = SettingsModule.getSettings();
+            var pComp = SheetRepoModule.getRowById('companies', bill.companyId);
+            snapshotJson = JSON.stringify({
+              companyId: bill.companyId,
+              companyName: (pComp && pComp.name) || pSet.companyName || '',
+              address: pSet.address || '',
+              phone: pSet.phone || '',
+              email: pSet.email || '',
+              gstin: pSet.gstin || '',
+              pan: pSet.pan || '',
+              bankName: pSet.bankName || '',
+              accountNumber: pSet.accountNumber !== undefined && pSet.accountNumber !== null ? String(pSet.accountNumber) : '',
+              ifscCode: pSet.ifscCode || '',
+              branch: pSet.branch || '',
+              capturedAt: now,
+            });
+          }
+        } catch (sErr) {}
+      }
+
+      if (typeof SheetRepoModule.ensureSchemaColumns === 'function') {
+        SheetRepoModule.ensureSchemaColumns(BILLS_SHEET);
+      }
+
       var updatedFields = {
         billNumber: billNumber,
         billSeq: nextSeq,
@@ -703,6 +776,7 @@ var BillingModule = (function () {
         billingDate: billingDate,
         totalAmount: totalAmount,
         remarks: payload.remarks !== undefined ? payload.remarks : bill.remarks,
+        companySnapshotJson: snapshotJson,
         processedAt: now,
         updatedAt: now
       };
@@ -1121,6 +1195,7 @@ var BillingModule = (function () {
           : (FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
       ),
       remarks: bill.remarks || '',
+      companySnapshotJson: bill.companySnapshotJson || '',
       processedAt: bill.processedAt || '',
       createdAt: bill.createdAt || '',
       updatedAt: bill.updatedAt || '',
@@ -1235,6 +1310,7 @@ var BillingModule = (function () {
             : (FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
         ),
         remarks: b.remarks || '',
+        companySnapshotJson: b.companySnapshotJson || '',
         processedAt: b.processedAt || '',
         createdAt: b.createdAt || ''
       };

@@ -350,7 +350,15 @@ function VehicleManagementContent() {
       };
 
       if (isEditing && selectedVehicle) {
-        const res = await axios.put(`/api/vehicles/${selectedVehicle.id}`, payload);
+        if (!selectedVehicle.updatedAt) {
+          message.warning('Vehicle version is unavailable. Refreshing fleet list...');
+          await fetchVehicles();
+          return;
+        }
+        const res = await axios.put(`/api/vehicles/${selectedVehicle.id}`, {
+          ...payload,
+          expectedUpdatedAt: selectedVehicle.updatedAt,
+        });
         if (res.data?.success) {
           message.success(`Vehicle ${payload.vehicleNumber} updated successfully!`);
           setFormModalOpen(false);
@@ -884,7 +892,7 @@ function VehicleManagementContent() {
           </Button>,
         ]}
         width={720}
-        destroyOnClose
+        destroyOnHidden
       >
         {selectedVehicle && (
           <div style={{ padding: '8px 4px' }}>
@@ -1099,7 +1107,7 @@ function VehicleManagementContent() {
         onCancel={() => setFormModalOpen(false)}
         footer={null}
         width={700}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={handleSaveVehicle} style={{ marginTop: 16 }}>
           <Row gutter={16}>

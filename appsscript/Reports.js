@@ -343,13 +343,41 @@ var ReportsModule = (function () {
       bills = bills.filter(function (b) { return formatDateISO(b.billingDate || b.createdAt) <= params.dateTo; });
     }
 
-    var totalBilled = 0;
+    var allPayments = SheetRepoModule.getAllRows('bill_payments') || [];
+    var hasFinanceUtils = typeof FinanceUtils !== 'undefined';
+    var toPaise = function (v) {
+      if (hasFinanceUtils) {
+        return FinanceUtils.parseOptionalStoredToPaise(v, { allowNegative: false });
+      }
+      var n = parseFloat(v);
+      return isNaN(n) || n < 0 ? 0 : Math.round(n * 100);
+    };
+    var toRupees = function (p) {
+      return hasFinanceUtils ? FinanceUtils.paiseToRupeesNumber(p) : Math.round(p) / 100;
+    };
+
+    var paidByBillPaise = {};
+    allPayments.forEach(function (p) {
+      if (!p || p.deletedAt || !p.billId) return;
+      var bid = String(p.billId);
+      var amtP = toPaise(p.amount);
+      paidByBillPaise[bid] = (paidByBillPaise[bid] || 0) + amtP;
+    });
+
+    var totalBilledPaise = 0;
+    var totalPaidPaise = 0;
+    var totalBalancePaise = 0;
     var processedCount = 0;
     var draftCount = 0;
 
     var items = bills.map(function (b) {
-      var amt = parseFloat(b.totalAmount) || 0;
-      totalBilled += amt;
+      var amtPaise = toPaise(b.totalAmount);
+      var paidPaise = paidByBillPaise[String(b.id)] || 0;
+      var balPaise = Math.max(0, amtPaise - paidPaise);
+
+      totalBilledPaise += amtPaise;
+      totalPaidPaise += paidPaise;
+      totalBalancePaise += balPaise;
 
       if (b.status === 'PROCESSED') processedCount++;
       else draftCount++;
@@ -362,9 +390,9 @@ var ReportsModule = (function () {
         companyName: companyMap[b.companyId] || b.companyId || '',
         clientName: clientMap[b.clientId] || b.clientId || '',
         status: b.status || 'DRAFT',
-        totalAmount: amt,
-        paidAmount: 0, // Placeholder for Phase 15 payments
-        balanceAmount: amt
+        totalAmount: toRupees(amtPaise),
+        paidAmount: toRupees(paidPaise),
+        balanceAmount: toRupees(balPaise)
       };
     });
 
@@ -374,9 +402,9 @@ var ReportsModule = (function () {
         totalBills: bills.length,
         processedCount: processedCount,
         draftCount: draftCount,
-        totalBilled: totalBilled,
-        totalPaid: 0,
-        totalBalance: totalBilled
+        totalBilled: toRupees(totalBilledPaise),
+        totalPaid: toRupees(totalPaidPaise),
+        totalBalance: toRupees(totalBalancePaise)
       }
     };
   }

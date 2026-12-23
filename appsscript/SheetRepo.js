@@ -48,6 +48,31 @@ var SheetRepo = {
   },
 
   /**
+   * Appends any additive columns defined in SHEET_SCHEMAS[sheetName] that are missing from Row 1.
+   * Preserves all existing columns, order, and historical rows.
+   */
+  ensureSchemaColumns(sheetName) {
+    if (typeof SHEET_SCHEMAS === 'undefined' || !Object.prototype.hasOwnProperty.call(SHEET_SCHEMAS, sheetName)) {
+      return [];
+    }
+    const sheet = this.getSheet(sheetName);
+    const schema = SHEET_SCHEMAS[sheetName];
+    const lastCol = Math.max(1, sheet.getLastColumn());
+    const currentHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+      return String(h || '').trim();
+    });
+    const missing = schema.filter(function (col) {
+      return currentHeaders.indexOf(col) === -1;
+    });
+    if (missing.length > 0) {
+      const startCol = lastCol + 1;
+      sheet.getRange(1, startCol, 1, missing.length).setValues([missing]);
+      sheet.getRange(1, startCol, 1, missing.length).setFontWeight('bold').setBackground('#f3f4f6');
+    }
+    return missing;
+  },
+
+  /**
    * Validates a payload against SHEET_SCHEMAS[sheetName] without mutating the caller's object.
    * Rejects unknown schemas, prototype/inherited properties, and unexpected fields.
    * Strips internal non-persisted read metadata (_rowNumber) cleanly.

@@ -56,9 +56,17 @@ export const MovementTimesModal: React.FC<MovementTimesModalProps> = ({
   };
 
   const handleSave = async (values: any) => {
+    const expectedUpdatedAt = initialMovement?.updatedAt;
+    if (!expectedUpdatedAt) {
+      message.warning('Movement record version is unavailable. Refreshing latest record...');
+      onSuccess();
+      return;
+    }
     setSubmitting(true);
     try {
-      const payload: Record<string, string> = {};
+      const payload: Record<string, any> = {
+        expectedUpdatedAt,
+      };
       const timeKeys = [
         'companyInTime',
         'companyOutTime',
@@ -85,6 +93,11 @@ export const MovementTimesModal: React.FC<MovementTimesModalProps> = ({
         message.error(res.data.message || 'Failed to update movement times');
       }
     } catch (err: any) {
+      if (err.response?.status === 409) {
+        message.error('Conflict detected: Movement record was modified elsewhere. Refreshing latest data.');
+        onSuccess();
+        return;
+      }
       const msg = err.response?.data?.message || err.message || 'Error updating movement times';
       message.error(msg);
     } finally {

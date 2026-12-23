@@ -191,19 +191,33 @@ var DocumentServiceModule = (function () {
 
     var isDriveAuthorized = DriveServiceModule.isDriveAuthorized();
 
-    return {
-      success: true,
-      message: isDriveAuthorized
-        ? ('Successfully uploaded ' + uploadedDocs.length + ' vehicle document(s) to Google Drive.')
-        : ('Successfully uploaded ' + uploadedDocs.length + ' vehicle document(s) to secure storage. (Google Drive direct sync pending authorization).'),
-      isDriveAuthorized: isDriveAuthorized,
-      folderName: vehicleNumber + ' Documents',
-      driveAuthUrl: 'https://script.google.com/d/1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs/edit',
-      vehicleId: vehicleId,
-      vehicleNumber: vehicleNumber,
-      driveFolderUrl: folderUrl,
-      documents: uploadedDocs
-    };
+  function _getDriveAuthUrl() {
+    try {
+      if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getScriptId === 'function') {
+        var scriptId = String(ScriptApp.getScriptId() || '').trim();
+        if (scriptId) {
+          return 'https://script.google.com/d/' + scriptId + '/edit';
+        }
+      }
+    } catch (e) {
+      // Ignore ScriptApp lookup failure
+    }
+    return null;
+  }
+
+  return {
+    success: true,
+    message: isDriveAuthorized
+      ? ('Successfully uploaded ' + uploadedDocs.length + ' vehicle document(s) to Google Drive.')
+      : ('Successfully uploaded ' + uploadedDocs.length + ' vehicle document(s) to secure storage. (Google Drive direct sync pending authorization).'),
+    isDriveAuthorized: isDriveAuthorized,
+    folderName: vehicleNumber + ' Documents',
+    driveAuthUrl: _getDriveAuthUrl(),
+    vehicleId: vehicleId,
+    vehicleNumber: vehicleNumber,
+    driveFolderUrl: folderUrl,
+    documents: uploadedDocs
+  };
   }
 
   /**
@@ -231,15 +245,14 @@ var DocumentServiceModule = (function () {
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
 
-    // Resolve Drive folder URL and folder name
-    var folder = null;
+    // Resolve Drive folder URL and folder name strictly read-only on GET
     var folderUrl = DriveServiceModule.getEntityFolderUrl('VEHICLE', vehicle.id);
     var folderName = vehicle.vehicleNumber + ' documents';
+    var driveAuthUrl = null;
     try {
-      folder = DriveServiceModule.getOrCreateVehicleFolder(vehicle.id, vehicle.vehicleNumber);
-      if (folder) {
-        folderUrl = folder.getUrl();
-        folderName = folder.getName();
+      if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getScriptId === 'function') {
+        var sid = String(ScriptApp.getScriptId() || '').trim();
+        if (sid) driveAuthUrl = 'https://script.google.com/d/' + sid + '/edit';
       }
     } catch (e) {
       // ignore
@@ -254,7 +267,7 @@ var DocumentServiceModule = (function () {
       folderName: folderName,
       driveFolderUrl: folderUrl || null,
       isDriveAuthorized: isDriveAuthorized,
-      driveAuthUrl: 'https://script.google.com/d/1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs/edit',
+      driveAuthUrl: driveAuthUrl,
       documents: vehicleDocs
     };
   }
@@ -387,9 +400,24 @@ var DocumentServiceModule = (function () {
   }
 
   /**
-   * Returns Google Drive folder URL for a vehicle
+   * Returns Google Drive folder URL for a vehicle (read-only; never creates folders on GET)
    */
   function getVehicleFolderUrl(vehicleId, sessionToken) {
+    requireSession(sessionToken);
+    var vehicle = getVehicleRecord(vehicleId);
+    var folderUrl = DriveServiceModule.getEntityFolderUrl('VEHICLE', vehicle.id);
+    return {
+      success: true,
+      vehicleId: vehicle.id,
+      vehicleNumber: vehicle.vehicleNumber,
+      driveFolderUrl: folderUrl || null
+    };
+  }
+
+  /**
+   * Explicitly creates or retrieves the Google Drive folder for a vehicle (POST mutation only)
+   */
+  function ensureVehicleFolder(vehicleId, sessionToken) {
     requireSession(sessionToken);
     var vehicle = getVehicleRecord(vehicleId);
     var folder = DriveServiceModule.getOrCreateVehicleFolder(vehicle.id, vehicle.vehicleNumber);
@@ -397,7 +425,7 @@ var DocumentServiceModule = (function () {
       success: true,
       vehicleId: vehicle.id,
       vehicleNumber: vehicle.vehicleNumber,
-      driveFolderUrl: folder.getUrl()
+      driveFolderUrl: folder ? folder.getUrl() : null
     };
   }
 
@@ -409,6 +437,7 @@ var DocumentServiceModule = (function () {
     deleteDocument: deleteDocument,
     renameDocument: renameDocument,
     getVehicleFolderUrl: getVehicleFolderUrl,
+    ensureVehicleFolder: ensureVehicleFolder,
     syncPendingDocuments: function (sessionToken) {
       requireSession(sessionToken);
       return DriveServiceModule.syncPendingDocumentsToDrive();

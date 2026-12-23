@@ -19,6 +19,13 @@ export interface BillChargeItem {
   amount: number;
 }
 
+export interface BillContainerRow {
+  vehicleNumber: string;
+  containerNumber: string;
+  sealNumber?: string;
+  enquiryRef?: string;
+}
+
 export interface BillData {
   id: string;
   billNumber: string;
@@ -62,6 +69,7 @@ export interface BillData {
 
   truckNumbers: string[];
   containerNumbers: string[];
+  containersTable?: BillContainerRow[];
 
   // Dynamic Charges Table
   charges: BillChargeItem[];

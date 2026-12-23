@@ -206,6 +206,14 @@ function seedDevData() {
  * covering all logistics edge cases across master, operations, billing, and reporting workbooks.
  */
 function seedRealEdgeCaseData(payload) {
+  if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getScriptId === 'function') {
+    var runningId = String(ScriptApp.getScriptId() || '').trim();
+    if (runningId === '1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs') {
+      var err = new Error('FORBIDDEN_IN_PRODUCTION: seedRealEdgeCaseData is blocked in Production.');
+      err.code = 'FORBIDDEN';
+      throw err;
+    }
+  }
   payload = payload || {};
   createAllSheets();
 
