@@ -163,6 +163,18 @@ export default function EnquiryDetailPage({ params }: PageProps) {
             <Descriptions.Item label="Completed Date">
               {enquiry.completedAt ? formatDateTime(enquiry.completedAt) : '-'}
             </Descriptions.Item>
+
+            <Descriptions.Item label="Booking No">
+              <Text style={{ fontFamily: 'monospace' }}>
+                {enquiry.bookingNumber ? String(enquiry.bookingNumber) : '-'}
+              </Text>
+            </Descriptions.Item>
+
+            <Descriptions.Item label="Invoice No">
+              <Text style={{ fontFamily: 'monospace' }}>
+                {enquiry.invoiceNumber ? String(enquiry.invoiceNumber) : '-'}
+              </Text>
+            </Descriptions.Item>
           </Descriptions>
         </Card>
       ),

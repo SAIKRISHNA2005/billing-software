@@ -47,6 +47,11 @@ import { RecordDetailPopover } from '@/components/common/RecordDetailPopover';
 import { VehicleStatusToggle } from '@/components/common/VehicleStatusToggle';
 import { exportToExcel } from '@/lib/utils/exportHelper';
 import { useTheme } from '@/components/providers/ThemeContext';
+import {
+  cleanEnquiryComments,
+  embedContainersInComments,
+  extractContainersFromEnquiry,
+} from '@/lib/utils/enquiryContainers';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -75,6 +80,7 @@ export interface DailyReportEnquiryRow {
   movementStatus?: string;
   shippingStatus?: string;
   comments?: string;
+  rawComments?: string;
   transactionNo?: string;
   vehicleNo?: string;
   containerNo?: string;
@@ -142,7 +148,7 @@ export default function DailyReportPage() {
       portOut: row.portOut && row.portOut !== '-' ? row.portOut : '',
       movementStatus: row.movementStatus || 'NOT_MOVED',
       shippingStatus: row.shippingStatus || 'PENDING',
-      comments: row.comments && row.comments !== '-' ? row.comments : '',
+      comments: row.comments && row.comments !== '-' ? cleanEnquiryComments(row.comments) : '',
     });
   };
 
@@ -162,12 +168,16 @@ export default function DailyReportPage() {
       };
       await axios.patch(`/api/enquiries/${selectedRow.id}/movement`, movPayload).catch(() => null);
 
+      const existingContainers = extractContainersFromEnquiry({
+        comments: selectedRow.rawComments || selectedRow.comments || '',
+      });
+      const serializedComments = embedContainersInComments(values.comments, existingContainers);
       const enqPayload = {
         sealNumber: values.sealNumber,
         dieselAmount: values.diesel,
         advanceAmount: values.advance,
-        remarks: values.comments,
-        comments: values.comments,
+        remarks: cleanEnquiryComments(values.comments),
+        comments: serializedComments,
       };
       await axios.put(`/api/enquiries/${selectedRow.id}`, enqPayload).catch(() => null);
 
@@ -236,7 +246,8 @@ export default function DailyReportPage() {
             portOut: be.portOut || movObj.portOutTime || '-',
             movementStatus: be.movementStatus || movObj.movementStatus || 'NOT_MOVED',
             shippingStatus: be.shippingStatus || movObj.shippingStatus || 'PENDING',
-            comments: be.comments || mv.comments || mv.remarks || '-',
+            rawComments: be.comments || mv.comments || mv.remarks || '',
+            comments: cleanEnquiryComments(be.comments || mv.comments || mv.remarks || '') || '-',
           };
         });
 
@@ -268,7 +279,8 @@ export default function DailyReportPage() {
               portOut: movObj.portOutTime || '-',
               movementStatus: movObj.movementStatus || 'NOT_MOVED',
               shippingStatus: movObj.shippingStatus || 'PENDING',
-              comments: mv.comments || mv.remarks || '-',
+              rawComments: mv.comments || mv.remarks || '',
+              comments: cleanEnquiryComments(mv.comments || mv.remarks || '') || '-',
               transactionNo: mv.transactionNumber,
               vehicleNo: mv.vehicleNumber,
               containerNo: mv.containerNumber,
@@ -846,7 +858,7 @@ export default function DailyReportPage() {
       key: 'comments',
       width: 180,
       ellipsis: true,
-      render: (val: string) => val || '-',
+      render: (val: string) => cleanEnquiryComments(val) || '-',
     },
   ];
 

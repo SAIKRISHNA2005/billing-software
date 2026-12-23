@@ -612,7 +612,7 @@ const EnquiryModule = {
       requiredCols.push('date', 'createdAt');
     }
     if (search) {
-      requiredCols.push('enquiryNumber', 'transactionNumber', 'sealNumber', 'vehicleId', 'driverId', 'containerId', 'companyId', 'clientId');
+      requiredCols.push('enquiryNumber', 'transactionNumber', 'bookingNumber', 'sealNumber', 'vehicleId', 'driverId', 'containerId', 'companyId', 'clientId');
     }
 
     const colSet = new Set();
@@ -802,9 +802,10 @@ const EnquiryModule = {
           const cliName = (cliMap.get(e.clientId) || '').toLowerCase();
 
           const match =
-            String(e.enquiryNumber).includes(search) ||
-            String(e.transactionNumber).toLowerCase().includes(search) ||
-            String(e.sealNumber).toLowerCase().includes(search) ||
+            String(e.enquiryNumber || '').toLowerCase().includes(search) ||
+            String(e.transactionNumber || '').toLowerCase().includes(search) ||
+            String(e.bookingNumber || '').toLowerCase().includes(search) ||
+            String(e.sealNumber || '').toLowerCase().includes(search) ||
             vehNum.includes(search) ||
             drvName.includes(search) ||
             conNum.includes(search) ||

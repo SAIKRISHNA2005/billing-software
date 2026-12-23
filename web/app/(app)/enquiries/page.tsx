@@ -19,7 +19,7 @@ import {
   Breadcrumb,
   Alert,
 } from 'antd';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   PlusOutlined,
   SearchOutlined,
@@ -106,6 +106,7 @@ export default function EnquiriesListPage() {
 
   // Filter States
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [companyId, setCompanyId] = useState<string | undefined>();
   const [clientId, setClientId] = useState<string | undefined>();
   const [vendorId, setVendorId] = useState<string | undefined>();
@@ -114,6 +115,18 @@ export default function EnquiriesListPage() {
   const [dateRange, setDateRange] = useState<[string, string] | null>(null);
   const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<Record<string, boolean>>({});
   const [hasBootstrapped, setHasBootstrapped] = useState(false);
+
+  // Debounce search input (300ms) to avoid per-keystroke API storms and empty flashes
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debouncedSearch) return;
+    const handle = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setCursorStack([null]);
+      setPageIndex(0);
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [search, debouncedSearch]);
 
   const currentCursor = cursorStack[pageIndex] ?? null;
 
@@ -149,7 +162,7 @@ export default function EnquiriesListPage() {
         pageSize,
         sortField,
         sortOrder,
-        search: search.trim(),
+        search: debouncedSearch,
         companyId: companyId || null,
         clientId: clientId || null,
         vendorId: vendorId || null,
@@ -159,7 +172,7 @@ export default function EnquiriesListPage() {
         dateTo: dateRange?.[1] || null,
       },
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const query = new URLSearchParams({
         page: String(pageIndex + 1),
         limit: String(pageSize),
@@ -173,7 +186,7 @@ export default function EnquiriesListPage() {
       if (!hasBootstrapped && !currentCursor) {
         query.set('bootstrap', 'true');
       }
-      if (search.trim()) query.set('search', search.trim());
+      if (debouncedSearch) query.set('search', debouncedSearch);
       if (companyId) query.set('companyId', companyId);
       if (clientId) query.set('clientId', clientId);
       if (vendorId) query.set('vendorId', vendorId);
@@ -184,7 +197,7 @@ export default function EnquiriesListPage() {
         query.set('dateTo', dateRange[1]);
       }
 
-      const res = await apiClient.get<any>(`/enquiries?${query.toString()}`);
+      const res = await apiClient.get<any>(`/enquiries?${query.toString()}`, { signal });
       if (!res.data?.success || !res.data?.data) {
         const code = res.data?.errors?.[0]?.code;
         if (code === 'INVALID_CURSOR') {
@@ -203,6 +216,7 @@ export default function EnquiriesListPage() {
         hasMore: boolean;
       };
     },
+    placeholderData: keepPreviousData,
     retry: (failureCount, err: any) => {
       const code = err?.response?.data?.errors?.[0]?.code;
       if (code === 'INVALID_CURSOR') return false;
@@ -250,6 +264,7 @@ export default function EnquiriesListPage() {
 
   const resetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setCompanyId(undefined);
     setClientId(undefined);
     setVendorId(undefined);
@@ -600,11 +615,11 @@ export default function EnquiriesListPage() {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setPage(1);
               }}
               onPressEnter={() => {
+                setDebouncedSearch(search.trim());
                 setPage(1);
-                fetchEnquiries();
+                if (search.trim() === debouncedSearch) fetchEnquiries();
               }}
               allowClear
             />
@@ -665,7 +680,14 @@ export default function EnquiriesListPage() {
 
           <Col xs={24} sm={12} md={4}>
             <Space wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
-              <Button type="primary" onClick={() => { setPage(1); fetchEnquiries(); }}>
+              <Button
+                type="primary"
+                onClick={() => {
+                  setDebouncedSearch(search.trim());
+                  setPage(1);
+                  if (search.trim() === debouncedSearch) fetchEnquiries();
+                }}
+              >
                 Filter
               </Button>
               <Button icon={<DownloadOutlined />} onClick={handleExportFiltered}>

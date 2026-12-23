@@ -1,4 +1,5 @@
 import { callAppsScript } from './appsScriptClient';
+import { cleanEnquiryComments } from '../utils/enquiryContainers';
 
 export interface DailyReportRecord {
   id: string;
@@ -103,7 +104,7 @@ export function mapEnquiryToDailyRecord(enquiry: any): DailyReportRecord {
     portOut: mov.portOutTime || enquiry.portOut || '',
     movementStatus: mov.movementStatus || enquiry.movementStatus || 'NOT_MOVED',
     shippingStatus: mov.shippingStatus || enquiry.shippingStatus || 'PENDING',
-    comments: enquiry.remarks || enquiry.comments || '',
+    comments: cleanEnquiryComments(enquiry.remarks || enquiry.comments || ''),
   };
 }
 

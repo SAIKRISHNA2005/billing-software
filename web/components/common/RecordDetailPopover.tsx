@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons';
 import { formatCurrencyINR } from '@/lib/utils/format';
 import { useTheme } from '@/components/providers/ThemeContext';
+import { cleanEnquiryComments } from '@/lib/utils/enquiryContainers';
 
 const { Text, Title } = Typography;
 
@@ -52,7 +53,8 @@ export const RecordDetailPopover: React.FC<RecordDetailPopoverProps> = ({
   const haltingDays = record.haltingDays || 0;
   const diesel = record.diesel || record.dieselAmount || 0;
   const advance = record.advance || record.advanceAmount || 0;
-  const comments = record.comments && record.comments !== '-' ? record.comments : null;
+  const cleanedComments = record.comments && record.comments !== '-' ? cleanEnquiryComments(record.comments) : '';
+  const comments = cleanedComments || null;
 
   const getStageColor = (st: string) => {
     switch (st.toUpperCase()) {

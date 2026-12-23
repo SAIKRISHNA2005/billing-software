@@ -41,10 +41,12 @@ const ACTION_HANDLERS = {
     SessionModule.requireRole(sessionToken, 'admin');
     return seedDevData();
   },
-  runTests: function() {
+  runTests: function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
     return runAllTests();
   },
-  runVendorTests: function() {
+  runVendorTests: function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
     TestHarness.reset();
     testVendorSuite();
     const passed = TestHarness.results.filter((r) => r.passed).length;
@@ -266,6 +268,7 @@ const ACTION_HANDLERS = {
   'documents.delete': function(payload, sessionToken) { return DocumentServiceModule.deleteDocument(payload.id || payload.documentId, sessionToken); },
   'documents.rename': function(payload, sessionToken) { return DocumentServiceModule.renameDocument(payload.id || payload.documentId, payload.fileName || payload.newName, sessionToken); },
   'documents.folder': function(payload, sessionToken) { return DocumentServiceModule.getVehicleFolderUrl(payload.vehicleId || payload.entityId, sessionToken); },
+  'documents.ensureFolder': function(payload, sessionToken) { return DocumentServiceModule.ensureVehicleFolder(payload.vehicleId || payload.entityId, sessionToken); },
   'documents.auth': function(payload, sessionToken) { return { authorized: DriveServiceModule.isDriveAuthorized() }; },
   'documents.sync': function(payload, sessionToken) { return DocumentServiceModule.syncPendingDocuments(sessionToken); },
 
@@ -443,24 +446,60 @@ const ACTION_HANDLERS = {
   'billPayment.ageing': function(payload, sessionToken) { return PaymentsModule.ageing(payload, sessionToken); },
 
   // Live Reporting Workbooks Synchronization Actions
-  'reporting.syncDailyRow': function(payload) { return ReportingSyncModule.syncDailyRow(payload); },
-  'reporting.deleteDailyRow': function(payload) { return ReportingSyncModule.deleteDailyRow(payload); },
-  'reporting.syncClientRow': function(payload) { return ReportingSyncModule.syncClientRow(payload); },
-  'reporting.deleteClientRow': function(payload) { return ReportingSyncModule.deleteClientRow(payload); },
-  'reporting.ensureClientSheet': function(payload) { return ReportingSyncModule.ensureClientSheet(payload); },
-  'reporting.syncCompanyRow': function(payload) { return ReportingSyncModule.syncCompanyRow(payload); },
-  'reporting.deleteCompanyRow': function(payload) { return ReportingSyncModule.deleteCompanyRow(payload); },
-  'reporting.ensureCompanySheet': function(payload) { return ReportingSyncModule.ensureCompanySheet(payload); },
-  'reporting.syncBillRow': function(payload) { return ReportingSyncModule.syncBillRow(payload); },
-  'reporting.deleteBillRow': function(payload) { return ReportingSyncModule.deleteBillRow(payload); },
-  'reporting.initialFullSync': function(payload) { return ReportingSyncModule.initialFullSync(payload); },
+  'reporting.syncDailyRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.syncDailyRow(payload);
+  },
+  'reporting.deleteDailyRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.deleteDailyRow(payload);
+  },
+  'reporting.syncClientRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.syncClientRow(payload);
+  },
+  'reporting.deleteClientRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.deleteClientRow(payload);
+  },
+  'reporting.ensureClientSheet': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.ensureClientSheet(payload);
+  },
+  'reporting.syncCompanyRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.syncCompanyRow(payload);
+  },
+  'reporting.deleteCompanyRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.deleteCompanyRow(payload);
+  },
+  'reporting.ensureCompanySheet': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.ensureCompanySheet(payload);
+  },
+  'reporting.syncBillRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.syncBillRow(payload);
+  },
+  'reporting.deleteBillRow': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportingSyncModule.deleteBillRow(payload);
+  },
+  'reporting.initialFullSync': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return ReportingSyncModule.initialFullSync(payload);
+  },
   'reporting.inspectSchemas': function(payload, sessionToken) {
     SessionModule.requireRole(sessionToken, 'admin');
     return ReportingSyncModule.inspectSchemas(payload || {});
   },
 
-  // System Seeding & Reset Actions
-  'system.resetAndSeedEdgeCases': function(payload, sessionToken) { return seedRealEdgeCaseData(payload); },
+  // System Seeding & Reset Actions (Admin only)
+  'system.resetAndSeedEdgeCases': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return seedRealEdgeCaseData(payload);
+  },
 
   // Trashbin & Data Recovery Vault Actions
   'trashbin.list': function(payload, sessionToken) { return TrashbinModule.listTrash(payload, sessionToken); },
