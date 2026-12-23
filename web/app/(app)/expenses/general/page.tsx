@@ -32,6 +32,8 @@ import {
   DownloadOutlined,
 } from '@ant-design/icons';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 import {
@@ -189,6 +191,14 @@ export default function GeneralExpensesPage() {
     setDrawerVisible(true);
   };
 
+  const draft = useAutoSaveDraft({
+    formType: 'general_expense',
+    entityId: editingItem ? editingItem.id : null,
+    form,
+    baseUpdatedAt: editingItem ? ((editingItem as any).updatedAt || null) : null,
+    enabled: drawerVisible,
+  });
+
   const handleDrawerSubmit = async () => {
     try {
       const values = await form.validateFields();
@@ -204,23 +214,34 @@ export default function GeneralExpensesPage() {
       if (editingItem) {
         const res = await axios.put(`/api/expenses/general/${editingItem.id}`, payload);
         if (res.data.success) {
+          await draft.markSubmissionSuccess();
           message.success('General expense updated successfully');
           setDrawerVisible(false);
           fetchExpenses();
         } else {
-          message.error(res.data.message || 'Update failed');
+          const msg = res.data.message || 'Update failed';
+          await draft.markSubmissionFailure(new Error(msg));
+          message.error(msg);
         }
       } else {
-        const res = await axios.post('/api/expenses/general', payload);
+        const idempotencyKey = await draft.beginSubmission();
+        if (!idempotencyKey) return;
+        const res = await axios.post('/api/expenses/general', payload, {
+          headers: { 'x-idempotency-key': idempotencyKey },
+        });
         if (res.data.success) {
+          await draft.markSubmissionSuccess();
           message.success('General expense recorded successfully');
           setDrawerVisible(false);
           fetchExpenses();
         } else {
-          message.error(res.data.message || 'Creation failed');
+          const msg = res.data.message || 'Creation failed';
+          await draft.markSubmissionFailure(new Error(msg));
+          message.error(msg);
         }
       }
     } catch (err: unknown) {
+      await draft.markSubmissionFailure(err);
       if (axios.isAxiosError(err) && err.response?.data?.message) {
         message.error(err.response.data.message);
       } else if (err instanceof Error) {
@@ -568,7 +589,15 @@ export default function GeneralExpensesPage() {
           </Space>
         }
       >
-        <Form form={form} layout="vertical">
+        <DraftRecoveryBanner
+          status={draft.status}
+          statusMessage={draft.statusMessage}
+          recoverableDraft={draft.recoverableDraft}
+          hasServerConflict={draft.hasServerConflict}
+          onResume={draft.resumeDraft}
+          onDiscard={draft.discardDraft}
+        />
+        <Form form={form} layout="vertical" onValuesChange={() => draft.scheduleSave()}>
           <Form.Item
             name="expenseDate"
             label="Expense Date"

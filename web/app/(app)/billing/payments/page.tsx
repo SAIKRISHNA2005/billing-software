@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { Card, Table, Tag, Button, Typography, Space, Row, Col, Statistic, Select, DatePicker, Modal, Form, Input, InputNumber, message, Popconfirm } from 'antd';
 import { DollarOutlined, PlusOutlined, DeleteOutlined, CreditCardOutlined, SearchOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
 
@@ -34,10 +36,12 @@ export default function ClientPaymentsPage() {
       ]);
 
       if (payRes.data && payRes.data.success) {
-        setPayments(payRes.data.data || []);
+        const payData = payRes.data.data;
+        setPayments(Array.isArray(payData) ? payData : (payData?.items || []));
       }
       if (billRes.data && billRes.data.success) {
-        setBills(billRes.data.data || []);
+        const billData = billRes.data.data;
+        setBills(Array.isArray(billData) ? billData : (billData?.items || []));
       }
     } catch (err: any) {
       message.error('Failed to load payments data');
@@ -50,9 +54,18 @@ export default function ClientPaymentsPage() {
     fetchData();
   }, []);
 
+  const draft = useAutoSaveDraft({
+    formType: 'bill_payment',
+    entityId: null,
+    form,
+    enabled: modalVisible,
+  });
+
   const handleCreatePayment = async (values: any) => {
     setSubmitting(true);
     try {
+      const idempotencyKey = await draft.beginSubmission();
+      if (!idempotencyKey) return;
       const payload = {
         billId: values.billId,
         amount: values.amount,
@@ -62,16 +75,22 @@ export default function ClientPaymentsPage() {
         notes: values.notes,
       };
 
-      const res = await axios.post('/api/billing/payments', payload);
+      const res = await axios.post('/api/billing/payments', payload, {
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
       if (res.data && res.data.success) {
+        await draft.markSubmissionSuccess();
         message.success('Payment recorded successfully!');
         setModalVisible(false);
         form.resetFields();
         fetchData();
       } else {
-        message.error(res.data?.message || 'Failed to record payment');
+        const msg = res.data?.message || 'Failed to record payment';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
       }
     } catch (err: any) {
+      await draft.markSubmissionFailure(err);
       message.error(err.response?.data?.message || 'Error recording payment');
     } finally {
       setSubmitting(false);
@@ -212,7 +231,15 @@ export default function ClientPaymentsPage() {
         confirmLoading={submitting}
         okText="Record Payment"
       >
-        <Form form={form} layout="vertical" onFinish={handleCreatePayment}>
+        <DraftRecoveryBanner
+          status={draft.status}
+          statusMessage={draft.statusMessage}
+          recoverableDraft={draft.recoverableDraft}
+          hasServerConflict={draft.hasServerConflict}
+          onResume={draft.resumeDraft}
+          onDiscard={draft.discardDraft}
+        />
+        <Form form={form} layout="vertical" onFinish={handleCreatePayment} onValuesChange={() => draft.scheduleSave()}>
           <Form.Item
             name="billId"
             label="Select Processed Bill"

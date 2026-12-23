@@ -55,6 +55,8 @@ import { isValidContainerNumber } from '@/lib/utils/enquiryValidation';
 import { apiClient } from '@/lib/api/client';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 import { extractContainersFromEnquiry, cleanEnquiryComments, embedContainersInComments } from '@/lib/utils/enquiryContainers';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 
 const { Title, Text, Paragraph } = Typography;
 const { useBreakpoint } = Grid;
@@ -62,7 +64,7 @@ const { useBreakpoint } = Grid;
 export interface EnquiryFormProps {
   initialValues?: Record<string, any>;
   isEdit?: boolean;
-  onSubmit: (values: Record<string, any>) => Promise<void>;
+  onSubmit: (values: Record<string, any>, options?: { idempotencyKey?: string }) => Promise<void>;
   loading?: boolean;
 }
 
@@ -147,12 +149,19 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Direct reactive state for container count (guarantees instantaneous UI updates)
   const [containersCount, setContainersCount] = useState<number>(1);
-  const loadingType = Form.useWatch('loadingType', form) || 'Import';
-  const containerSize = Form.useWatch('containerSize', form) || '40 FT';
-  const companyId = Form.useWatch('companyId', form);
-  const clientId = Form.useWatch('clientId', form);
-  const vendorId = Form.useWatch('vendorId', form);
-  const paidStatus = Form.useWatch('paidStatus', form) || 'Unpaid';
+  const watchedLoadingType = Form.useWatch('loadingType', form);
+  const watchedContainerSize = Form.useWatch('containerSize', form);
+  const watchedCompanyId = Form.useWatch('companyId', form);
+  const watchedClientId = Form.useWatch('clientId', form);
+  const watchedVendorId = Form.useWatch('vendorId', form);
+  const watchedPaidStatus = Form.useWatch('paidStatus', form);
+
+  const loadingType = (watchedLoadingType !== undefined ? watchedLoadingType : form.getFieldValue('loadingType')) || 'Import';
+  const containerSize = (watchedContainerSize !== undefined ? watchedContainerSize : form.getFieldValue('containerSize')) || '40 FT';
+  const companyId = watchedCompanyId !== undefined ? watchedCompanyId : form.getFieldValue('companyId');
+  const clientId = watchedClientId !== undefined ? watchedClientId : form.getFieldValue('clientId');
+  const vendorId = watchedVendorId !== undefined ? watchedVendorId : form.getFieldValue('vendorId');
+  const paidStatus = (watchedPaidStatus !== undefined ? watchedPaidStatus : form.getFieldValue('paidStatus')) || 'Unpaid';
 
   // Watch money fields with fallback to form.getFieldValue for unmounted steps
   const watchedFreight = Form.useWatch('freightAmount', form);
@@ -261,7 +270,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       haltingAmount,
       bonus,
     });
-  }, [advanceAmount, extraAdvance, dieselAmount, haltingAmount, bonus, currentStep]);
+  }, [advanceAmount, extraAdvance, dieselAmount, haltingAmount, bonus]);
 
   // Dynamic Custom Charges state (pairs of Custom Charge Name and Value)
   const [customCharges, setCustomCharges] = useState<{ name: string; amount: number }[]>([]);
@@ -317,7 +326,42 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
     const o = Number(otherCharges) || 0;
     const c = customChargesTotal;
     return Math.round((f + h + o + c) * 100) / 100;
-  }, [freightAmount, haltingAmount, otherCharges, customChargesTotal, currentStep]);
+  }, [freightAmount, haltingAmount, otherCharges, customChargesTotal]);
+
+  const draft = useAutoSaveDraft({
+    formType: 'enquiry',
+    entityId: isEdit ? (initialValues?.id ? String(initialValues.id) : null) : null,
+    form,
+    baseUpdatedAt: isEdit ? (initialValues?.updatedAt ? String(initialValues.updatedAt) : null) : null,
+    extraData: {
+      customCharges,
+      extraContainers,
+      containersCount,
+      currentStep,
+    },
+    onRestoreExtra: (extra) => {
+      if (Array.isArray(extra.customCharges)) {
+        setCustomCharges(extra.customCharges as { name: string; amount: number }[]);
+      }
+      if (Array.isArray(extra.extraContainers)) {
+        setExtraContainers(extra.extraContainers as ContainerDetail[]);
+      }
+      if (typeof extra.containersCount === 'number' && extra.containersCount >= 1) {
+        setContainersCount(extra.containersCount);
+      }
+      if (typeof extra.currentStep === 'number' && extra.currentStep >= 0 && extra.currentStep < STEPS.length) {
+        setCurrentStep(extra.currentStep);
+      }
+      setIsDirty(true);
+    },
+  });
+
+  // Persist wizard step transitions and non-Form.Item state (extraContainers, customCharges)
+  useEffect(() => {
+    if (!isDirty) return;
+    draft.scheduleSave();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStep, extraContainers, customCharges, containersCount]);
 
   // Load type-ahead lookup suggestions on mount
   useEffect(() => {
@@ -332,7 +376,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         if (vRes.data?.success && Array.isArray(vRes.data?.data)) {
           setVehicleOptions(
             vRes.data.data.map((item: any) => ({
-              value: item.label || item.vehicleNumber,
+              value: item.vehicleNumber || item.label,
               label: `${item.label || item.vehicleNumber}${item.vendorName ? ` (${item.vendorName})` : ''}`,
               item,
             }))
@@ -352,7 +396,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         if (cRes.data?.success && Array.isArray(cRes.data?.data)) {
           setContainerOptions(
             cRes.data.data.map((item: any) => ({
-              value: item.label || item.containerNumber,
+              value: item.containerNumber || item.label,
               label: `${item.label || item.containerNumber}${item.containerType ? ` (${item.containerType})` : ''}`,
               item,
             }))
@@ -572,10 +616,10 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Handle driver selected from auto-complete
   const handleSelectDriver = (value: string, option: any) => {
-    if (option.item?.phone) {
+    if (option.item?.phone !== undefined && option.item?.phone !== null) {
       form.setFieldsValue({
         driverName: option.item.name,
-        driverPhone: option.item.phone,
+        driverPhone: String(option.item.phone).trim(),
       });
     }
   };
@@ -742,20 +786,30 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       formatted.amountReceived = Number(values.amountReceived) || 0;
       formatted.truckCount20 = parseInt(String(values.truckCount20 || '0'), 10) || 0;
       formatted.truckCount40 = parseInt(String(values.truckCount40 || '0'), 10) || 0;
+      const hasMovementTimes = timeKeys.some((k) => Boolean(formatted[k]));
       formatted.noOfContainers = parseInt(String(containersCount || values.noOfContainers || '1'), 10) || 1;
-      formatted.stage = values.stage || initialValues?.stage || 'COMPLETED';
-      formatted.movementStatus = values.movementStatus || initialValues?.movement?.movementStatus || 'MOVED';
-      formatted.shippingStatus = values.shippingStatus || initialValues?.movement?.shippingStatus || 'COMPLETED';
+      formatted.stage =
+        values.stage ||
+        initialValues?.stage ||
+        (hasMovementTimes ? 'COMPLETED' : 'ENQUIRY_CREATED');
+      formatted.movementStatus =
+        values.movementStatus ||
+        initialValues?.movement?.movementStatus ||
+        (hasMovementTimes ? 'MOVED' : 'NOT_MOVED');
+      formatted.shippingStatus =
+        values.shippingStatus ||
+        initialValues?.movement?.shippingStatus ||
+        (hasMovementTimes ? 'COMPLETED' : 'PENDING');
 
       // Clean uppercase assets for primary container
-      if (formatted.vehicleNumber) {
-        formatted.vehicleNumber = formatted.vehicleNumber.replace(/[\s-]/g, '').toUpperCase();
+      if (formatted.vehicleNumber !== undefined && formatted.vehicleNumber !== null) {
+        formatted.vehicleNumber = String(formatted.vehicleNumber).replace(/[\s-]/g, '').toUpperCase();
       }
-      if (formatted.containerNumber) {
-        formatted.containerNumber = formatted.containerNumber.replace(/[\s-]/g, '').toUpperCase();
+      if (formatted.containerNumber !== undefined && formatted.containerNumber !== null) {
+        formatted.containerNumber = String(formatted.containerNumber).replace(/[\s-]/g, '').toUpperCase();
       }
-      if (formatted.driverPhone) {
-        formatted.driverPhone = formatted.driverPhone.replace(/[\s-]/g, '');
+      if (formatted.driverPhone !== undefined && formatted.driverPhone !== null) {
+        formatted.driverPhone = String(formatted.driverPhone).replace(/[\s-]/g, '');
       }
 
       // Clean extra containers array
@@ -768,18 +822,26 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
           driverPhone: formatted.driverPhone || '',
         },
         ...extraContainers.map((c) => ({
-          containerNumber: (c.containerNumber || '').replace(/[\s-]/g, '').toUpperCase(),
-          sealNumber: c.sealNumber || '',
-          vehicleNumber: (c.vehicleNumber || '').replace(/[\s-]/g, '').toUpperCase(),
-          driverName: c.driverName || '',
-          driverPhone: (c.driverPhone || '').replace(/[\s-]/g, ''),
+          containerNumber: String(c.containerNumber || '').replace(/[\s-]/g, '').toUpperCase(),
+          sealNumber: String(c.sealNumber || ''),
+          vehicleNumber: String(c.vehicleNumber || '').replace(/[\s-]/g, '').toUpperCase(),
+          driverName: String(c.driverName || ''),
+          driverPhone: String(c.driverPhone || '').replace(/[\s-]/g, ''),
         })),
       ];
       formatted.containers = allContainersList;
       formatted.comments = embedContainersInComments(formatted.comments, allContainersList);
 
-      await onSubmit(formatted);
-      setIsDirty(false);
+      const idempotencyKey = await draft.beginSubmission();
+      if (!idempotencyKey) return;
+      try {
+        await onSubmit(formatted, { idempotencyKey });
+        await draft.markSubmissionSuccess();
+        setIsDirty(false);
+      } catch (submitErr) {
+        await draft.markSubmissionFailure(submitErr);
+        throw submitErr;
+      }
     } catch (err: any) {
       message.error(err?.message || 'Please check form fields for errors');
     }
@@ -835,9 +897,20 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       layout="vertical"
       preserve={true}
       onFinish={handleFinish}
-      onValuesChange={() => setIsDirty(true)}
+      onValuesChange={() => {
+        setIsDirty(true);
+        draft.scheduleSave();
+      }}
       requiredMark="optional"
     >
+      <DraftRecoveryBanner
+        status={draft.status}
+        statusMessage={draft.statusMessage}
+        recoverableDraft={draft.recoverableDraft}
+        hasServerConflict={draft.hasServerConflict}
+        onResume={draft.resumeDraft}
+        onDiscard={draft.discardDraft}
+      />
       {/* Read-only notification if in billing stage and locked */}
       {isBilledStage && (
         <Alert
@@ -1210,8 +1283,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   rules={[
                     {
                       validator: (_, val) => {
-                        if (!val || !val.trim()) return Promise.resolve();
-                        if (isValidContainerNumber(val)) return Promise.resolve();
+                        const str = val === undefined || val === null ? '' : String(val);
+                        if (!str.trim()) return Promise.resolve();
+                        if (isValidContainerNumber(str)) return Promise.resolve();
                         return Promise.reject(new Error('Format: 4 letters + 7 digits (e.g. MSCU1234567)'));
                       },
                     },
@@ -1241,8 +1315,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   rules={[
                     {
                       validator: (_, val) => {
-                        if (!val || !val.trim()) return Promise.resolve();
-                        if (isValidVehicleNumber(val)) return Promise.resolve();
+                        const str = val === undefined || val === null ? '' : String(val);
+                        if (!str.trim()) return Promise.resolve();
+                        if (isValidVehicleNumber(str)) return Promise.resolve();
                         return Promise.reject(new Error('Invalid vehicle format (e.g. TN04AB1234)'));
                       },
                     },
@@ -1280,8 +1355,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   rules={[
                     {
                       validator: (_, val) => {
-                        if (!val || !val.trim()) return Promise.resolve();
-                        if (isValidDriverPhone(val)) return Promise.resolve();
+                        const str = val === undefined || val === null ? '' : String(val);
+                        if (!str.trim()) return Promise.resolve();
+                        if (isValidDriverPhone(str)) return Promise.resolve();
                         return Promise.reject(new Error('10 digits starting with 6-9'));
                       },
                     },
@@ -2197,7 +2273,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   <Descriptions.Item label="Advance">{formatCurrencyINR(advanceAmount)}</Descriptions.Item>
                   <Descriptions.Item label="Extra Advance">{formatCurrencyINR(extraAdvance)}</Descriptions.Item>
                   <Descriptions.Item label="Diesel">{formatCurrencyINR(dieselAmount)}</Descriptions.Item>
-                  <Descriptions.Item label="Halting ({form.getFieldValue('haltingDays') || 0}d)">
+                  <Descriptions.Item label={`Halting (${haltingDays}d)`}>
                     {formatCurrencyINR(haltingAmount)}
                   </Descriptions.Item>
                   <Descriptions.Item label="Other Charges">{formatCurrencyINR(otherCharges)}</Descriptions.Item>
@@ -2307,9 +2383,10 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                 onConfirm={async () => {
                   try {
                     await form.validateFields();
-                    form.submit();
-                  } catch {
-                    message.error('Please complete all required fields before creating enquiry.');
+                    await handleFinish();
+                  } catch (err: any) {
+                    const firstErr = err?.errorFields?.[0]?.errors?.[0];
+                    message.error(firstErr || 'Please complete all required fields before saving enquiry.');
                   }
                 }}
                 disabled={loading}

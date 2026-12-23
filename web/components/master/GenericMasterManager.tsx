@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Table,
   Button,
@@ -31,6 +31,8 @@ import { apiClient } from '@/lib/api/client';
 import { formatDate } from '@/lib/utils/format';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 import { invalidateMasterCache } from '@/lib/client/masterCache';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 
 const { Text } = Typography;
 
@@ -208,15 +210,31 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
     },
   });
 
+  const draft = useAutoSaveDraft({
+    formType: `master_${entity}`,
+    entityId: editingRecord ? editingRecord.id : null,
+    form,
+    baseUpdatedAt: editingRecord ? String((editingRecord as Record<string, unknown>).updatedAt || '') : null,
+    enabled: isDrawerOpen,
+  });
+
+  useEffect(() => {
+    if (isDrawerOpen) {
+      if (editingRecord) {
+        form.setFieldsValue(editingRecord);
+      } else {
+        form.resetFields();
+      }
+    }
+  }, [isDrawerOpen, editingRecord, form]);
+
   const handleOpenCreate = () => {
     setEditingRecord(null);
-    form.resetFields();
     setIsDrawerOpen(true);
   };
 
   const handleOpenEdit = (record: T) => {
     setEditingRecord(record);
-    form.setFieldsValue(record);
     setIsDrawerOpen(true);
   };
 
@@ -230,15 +248,17 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
           queryClient.invalidateQueries({ queryKey: ['master', entity] });
           return;
         }
-        updateMutation.mutate({
+        await updateMutation.mutateAsync({
           id: editingRecord.id,
           payload: { ...values, expectedUpdatedAt },
         });
+        await draft.markSubmissionSuccess();
       } else {
-        createMutation.mutate(values);
+        await createMutation.mutateAsync(values);
+        await draft.markSubmissionSuccess();
       }
-    } catch {
-      // Form validation failed
+    } catch (err) {
+      await draft.markSubmissionFailure(err);
     }
   };
 
@@ -437,9 +457,17 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
             </ActionConfirmPopover>
           </Space>
         }
-        destroyOnClose
+        destroyOnHidden
       >
-        <Form form={form} layout="vertical" preserve={false}>
+        <DraftRecoveryBanner
+          status={draft.status}
+          statusMessage={draft.statusMessage}
+          recoverableDraft={draft.recoverableDraft}
+          hasServerConflict={draft.hasServerConflict}
+          onResume={draft.resumeDraft}
+          onDiscard={draft.discardDraft}
+        />
+        <Form form={form} layout="vertical" onValuesChange={() => draft.scheduleSave()}>
           {editingRecord && (
             <div style={{ marginBottom: 16, padding: '8px 12px', background: '#f5f5f5', borderRadius: 4 }}>
               <Text type="secondary" style={{ fontSize: 12 }}>

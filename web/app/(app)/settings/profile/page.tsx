@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { Form, Input, InputNumber, Button, Card, Row, Col, Upload, message, Typography, Divider, Space, Tag } from 'antd';
 import { UploadOutlined, DeleteOutlined, SaveOutlined, SafetyCertificateOutlined, NumberOutlined, PictureOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -35,17 +37,51 @@ export default function CompanyProfilePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const draft = useAutoSaveDraft({
+    formType: 'company_profile',
+    entityId: 'DEFAULT',
+    form,
+    baseUpdatedAt: settings?.updatedAt || null,
+    enabled: !loading,
+  });
+
   const handleSave = async (values: any) => {
+    const expectedUpdatedAt = settings?.updatedAt;
+    if (!expectedUpdatedAt) {
+      message.warning('Settings version unavailable. Refreshing...');
+      await fetchSettings();
+      return;
+    }
     setSaving(true);
     try {
-      const res = await axios.put('/api/settings', values);
+      const payload = {
+        ...values,
+        gstin: values.gstin !== undefined ? String(values.gstin).trim().toUpperCase() : '',
+        pan: values.pan !== undefined ? String(values.pan).trim().toUpperCase() : '',
+        bankName: values.bankName !== undefined ? String(values.bankName).trim() : '',
+        accountNumber: values.accountNumber !== undefined ? String(values.accountNumber).trim() : '',
+        ifscCode: values.ifscCode !== undefined ? String(values.ifscCode).trim().toUpperCase() : '',
+        branch: values.branch !== undefined ? String(values.branch).trim() : '',
+        expectedUpdatedAt,
+      };
+      const res = await axios.put('/api/settings', payload);
       if (res.data && res.data.success) {
+        await draft.markSubmissionSuccess();
         message.success('Company profile & numbering settings updated!');
         setSettings(res.data.data);
+        form.setFieldsValue(res.data.data);
       } else {
-        message.error(res.data?.message || 'Failed to update settings');
+        const msg = res.data?.message || 'Failed to update settings';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
       }
     } catch (err: any) {
+      await draft.markSubmissionFailure(err);
+      if (err.response?.status === 409) {
+        message.error('Settings were updated elsewhere. Refreshing latest settings...');
+        await fetchSettings();
+        return;
+      }
       message.error(err.response?.data?.message || 'Error saving settings');
     } finally {
       setSaving(false);
@@ -101,7 +137,15 @@ export default function CompanyProfilePage() {
         Company Profile & Settings
       </Title>
 
-      <Form form={form} layout="vertical" onFinish={handleSave} disabled={loading}>
+      <DraftRecoveryBanner
+        status={draft.status}
+        statusMessage={draft.statusMessage}
+        recoverableDraft={draft.recoverableDraft}
+        hasServerConflict={draft.hasServerConflict}
+        onResume={draft.resumeDraft}
+        onDiscard={draft.discardDraft}
+      />
+      <Form form={form} layout="vertical" onFinish={handleSave} disabled={loading} onValuesChange={() => draft.scheduleSave()}>
         <Row gutter={[24, 24]}>
           <Col xs={24} lg={16}>
             <Card title="Company Information" loading={loading} style={{ borderRadius: 8 }}>
@@ -126,18 +170,103 @@ export default function CompanyProfilePage() {
                   </Form.Item>
                 </Col>
                 <Col xs={24} md={12}>
-                  <Form.Item name="email" label="Contact Email">
+                  <Form.Item name="email" label="Contact Email" rules={[{ type: 'email', message: 'Enter a valid email address' }]}>
                     <Input placeholder="contact@company.com" />
                   </Form.Item>
                 </Col>
+              </Row>
+            </Card>
+
+            <Card title="Tax Registration" loading={loading} style={{ marginTop: 24, borderRadius: 8 }}>
+              <Row gutter={16}>
                 <Col xs={24} md={12}>
-                  <Form.Item name="gstin" label="GSTIN">
-                    <Input placeholder="33AAAAA0000A1Z5" style={{ textTransform: 'uppercase' }} />
+                  <Form.Item
+                    name="gstin"
+                    label="GSTIN"
+                    rules={[
+                      {
+                        validator: (_, val) => {
+                          const v = String(val ?? '').trim().toUpperCase();
+                          if (!v) return Promise.resolve();
+                          if (/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(v)) {
+                            return Promise.resolve();
+                          }
+                          return Promise.reject(new Error('Invalid GSTIN (e.g. 33AAAAA0000A1Z5)'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Input placeholder="33AAAAA0000A1Z5" maxLength={15} style={{ textTransform: 'uppercase' }} />
                   </Form.Item>
                 </Col>
                 <Col xs={24} md={12}>
-                  <Form.Item name="pan" label="Company PAN">
-                    <Input placeholder="AAAAA0000A" style={{ textTransform: 'uppercase' }} />
+                  <Form.Item
+                    name="pan"
+                    label="PAN"
+                    rules={[
+                      {
+                        validator: (_, val) => {
+                          const v = String(val ?? '').trim().toUpperCase();
+                          if (!v) return Promise.resolve();
+                          if (/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v)) return Promise.resolve();
+                          return Promise.reject(new Error('Invalid PAN (e.g. AAAAA0000A)'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Input placeholder="AAAAA0000A" maxLength={10} style={{ textTransform: 'uppercase' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+            </Card>
+
+            <Card title="Bank Details (Printed on Invoices)" loading={loading} style={{ marginTop: 24, borderRadius: 8 }}>
+              <Row gutter={16}>
+                <Col xs={24} md={12}>
+                  <Form.Item name="bankName" label="Bank Name" rules={[{ max: 120, message: 'Max 120 characters' }]}>
+                    <Input placeholder="e.g. HDFC BANK" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={12}>
+                  <Form.Item
+                    name="accountNumber"
+                    label="Account Number"
+                    extra="Stored as text to preserve leading zeros"
+                    rules={[
+                      {
+                        validator: (_, val) => {
+                          const v = String(val ?? '').trim();
+                          if (!v) return Promise.resolve();
+                          if (/^[A-Za-z0-9\- ]{4,34}$/.test(v)) return Promise.resolve();
+                          return Promise.reject(new Error('Account number must be 4-34 alphanumeric characters'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Input placeholder="e.g. 001234567890" maxLength={34} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={12}>
+                  <Form.Item
+                    name="ifscCode"
+                    label="IFSC Code"
+                    rules={[
+                      {
+                        validator: (_, val) => {
+                          const v = String(val ?? '').trim().toUpperCase();
+                          if (!v) return Promise.resolve();
+                          if (/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v)) return Promise.resolve();
+                          return Promise.reject(new Error('Invalid IFSC (e.g. HDFC0001234)'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Input placeholder="e.g. HDFC0001234" maxLength={11} style={{ textTransform: 'uppercase' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={12}>
+                  <Form.Item name="branch" label="Branch" rules={[{ max: 120, message: 'Max 120 characters' }]}>
+                    <Input placeholder="e.g. PARRYS, CHENNAI" />
                   </Form.Item>
                 </Col>
               </Row>

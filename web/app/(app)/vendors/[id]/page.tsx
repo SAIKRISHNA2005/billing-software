@@ -41,6 +41,8 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { checkOverpayment } from '@/lib/utils/vendorHelper';
 import { useTheme } from '@/components/providers/ThemeContext';
@@ -178,6 +180,14 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
     setDrawerVisible(true);
   };
 
+  const draft = useAutoSaveDraft({
+    formType: 'vendor_payment',
+    entityId: editingPayment ? editingPayment.id : `vendor_${vendorId}`,
+    form,
+    baseUpdatedAt: editingPayment ? ((editingPayment as any).updatedAt || null) : null,
+    enabled: drawerVisible,
+  });
+
   const handleSubmitPayment = async () => {
     try {
       const values = await form.validateFields();
@@ -196,6 +206,7 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
       if (editingPayment) {
         const res = await axios.put(`/api/vendors/payments/${editingPayment.id}`, payload);
         if (res.data.success) {
+          await draft.markSubmissionSuccess();
           if (res.data.warning) {
             notification.warning({
               message: 'Overpayment Warning',
@@ -207,11 +218,18 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
           setDrawerVisible(false);
           fetchVendorData();
         } else {
-          message.error(res.data.message || 'Failed to update payment');
+          const msg = res.data.message || 'Failed to update payment';
+          await draft.markSubmissionFailure(new Error(msg));
+          message.error(msg);
         }
       } else {
-        const res = await axios.post('/api/vendors/payments', payload);
+        const idempotencyKey = await draft.beginSubmission();
+        if (!idempotencyKey) return;
+        const res = await axios.post('/api/vendors/payments', payload, {
+          headers: { 'x-idempotency-key': idempotencyKey },
+        });
         if (res.data.success) {
+          await draft.markSubmissionSuccess();
           if (res.data.warning) {
             notification.warning({
               message: 'Overpayment Warning',
@@ -223,11 +241,14 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
           setDrawerVisible(false);
           fetchVendorData();
         } else {
-          message.error(res.data.message || 'Failed to record payment');
+          const msg = res.data.message || 'Failed to record payment';
+          await draft.markSubmissionFailure(new Error(msg));
+          message.error(msg);
         }
       }
     } catch (err: any) {
       if (err.errorFields) return;
+      await draft.markSubmissionFailure(err);
       message.error(err.response?.data?.message || 'Error saving payment');
     } finally {
       setSubmitting(false);
@@ -631,7 +652,15 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
           </Space>
         }
       >
-        <Form form={form} layout="vertical">
+        <DraftRecoveryBanner
+          status={draft.status}
+          statusMessage={draft.statusMessage}
+          recoverableDraft={draft.recoverableDraft}
+          hasServerConflict={draft.hasServerConflict}
+          onResume={draft.resumeDraft}
+          onDiscard={draft.discardDraft}
+        />
+        <Form form={form} layout="vertical" onValuesChange={() => draft.scheduleSave()}>
           <div style={{ marginBottom: 16, padding: '8px 12px', background: isDark ? '#27272A' : '#ECEFEE', border: isDark ? '1px solid #3F3F46' : '1px solid #D4DAD9', borderRadius: 4 }}>
             <Text style={{ color: isDark ? '#E4E4E7' : '#1F2937' }}>
               Vendor Net Pending: <Text strong style={{ color: totals.netPending > 0 ? (isDark ? '#F87171' : '#A8473C') : (isDark ? '#4ADE80' : '#3F6F4A'), fontFamily: 'monospace' }}>₹{totals.netPending.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</Text>

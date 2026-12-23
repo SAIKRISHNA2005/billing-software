@@ -5,6 +5,9 @@ import { Form, Input, InputNumber, Button, Card, Row, Col, Table, DatePicker, Ty
 import { FileAddOutlined, SaveOutlined, CheckOutlined, PlusOutlined, DeleteOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
+import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
+import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
+import { createIdempotencyKey } from '@/lib/utils/idempotency';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
 import { parseToPaise, addPaise, paiseToRupeesNumber } from '@/lib/utils/finance';
@@ -240,10 +243,24 @@ export default function CreateBillPage() {
     }, 0)
   );
 
+  const draft = useAutoSaveDraft({
+    formType: 'bill_create',
+    entityId: draftIdParam || enquiryIdsStr || null,
+    form,
+    extraData: { items },
+    onRestoreExtra: (extra) => {
+      if (Array.isArray(extra.items)) {
+        setItems(extra.items as any[]);
+      }
+    },
+  });
+
   const handleSaveDraft = async () => {
     setSubmitting(true);
     try {
       const values = await form.validateFields();
+      const idempotencyKey = await draft.beginSubmission();
+      if (!idempotencyKey) return;
       const payload = {
         companyId: companyIdParam,
         clientId: clientIdParam,
@@ -253,15 +270,21 @@ export default function CreateBillPage() {
         items
       };
 
-      const res = await axios.post('/api/billing/bills', payload);
+      const res = await axios.post('/api/billing/bills', payload, {
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
       if (res.data && res.data.success) {
+        await draft.markSubmissionSuccess();
         message.success('Draft bill saved successfully!');
         router.push('/billing/pending');
       } else {
-        message.error(res.data?.message || 'Failed to save draft bill');
+        const msg = res.data?.message || 'Failed to save draft bill';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
       }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Validation error');
+      await draft.markSubmissionFailure(err);
+      message.error(err.response?.data?.message || err.message || 'Validation error');
     } finally {
       setSubmitting(false);
     }
@@ -277,17 +300,23 @@ export default function CreateBillPage() {
         setSubmitting(true);
         try {
           const values = await form.validateFields();
+          const baseKey = await draft.beginSubmission();
+          if (!baseKey) return;
           // First create draft or ensure bill exists
           let billId = draftIdParam;
           if (!billId) {
-            const createRes = await axios.post('/api/billing/bills', {
-              companyId: companyIdParam,
-              clientId: clientIdParam,
-              enquiryIds: enquiryIdsStr ? enquiryIdsStr.split(',') : [],
-              billingDate: values.billingDate.format('YYYY-MM-DD'),
-              remarks: values.remarks,
-              items
-            });
+            const createRes = await axios.post(
+              '/api/billing/bills',
+              {
+                companyId: companyIdParam,
+                clientId: clientIdParam,
+                enquiryIds: enquiryIdsStr ? enquiryIdsStr.split(',') : [],
+                billingDate: values.billingDate.format('YYYY-MM-DD'),
+                remarks: values.remarks,
+                items
+              },
+              { headers: { 'x-idempotency-key': `${baseKey}_create` } }
+            );
             if (!createRes.data || !createRes.data.success) {
               throw new Error(createRes.data?.message || 'Failed to create bill draft prior to processing.');
             }
@@ -295,20 +324,28 @@ export default function CreateBillPage() {
           }
 
           // Process the bill
-          const procRes = await axios.post(`/api/billing/bills/${billId}/process`, {
-            billingDate: values.billingDate.format('YYYY-MM-DD'),
-            remarks: values.remarks,
-            items
-          });
+          const procRes = await axios.post(
+            `/api/billing/bills/${billId}/process`,
+            {
+              billingDate: values.billingDate.format('YYYY-MM-DD'),
+              remarks: values.remarks,
+              items
+            },
+            { headers: { 'x-idempotency-key': `${baseKey}_process` || createIdempotencyKey('bill_proc') } }
+          );
 
           if (procRes.data && procRes.data.success) {
+            await draft.markSubmissionSuccess();
             message.success(`Bill Processed! Assigned Bill Number: ${procRes.data.data.billNumber}`);
             router.push('/billing/processed');
           } else {
-            message.error(procRes.data?.message || 'Failed to process bill');
+            const msg = procRes.data?.message || 'Failed to process bill';
+            await draft.markSubmissionFailure(new Error(msg));
+            message.error(msg);
           }
         } catch (err: any) {
-          message.error(err.message || 'Error processing bill');
+          await draft.markSubmissionFailure(err);
+          message.error(err.response?.data?.message || err.message || 'Error processing bill');
         } finally {
           setSubmitting(false);
         }
@@ -384,7 +421,15 @@ export default function CreateBillPage() {
         </Tag>
       </div>
 
-      <Form form={form} layout="vertical" disabled={loading || submitting}>
+      <DraftRecoveryBanner
+        status={draft.status}
+        statusMessage={draft.statusMessage}
+        recoverableDraft={draft.recoverableDraft}
+        hasServerConflict={draft.hasServerConflict}
+        onResume={draft.resumeDraft}
+        onDiscard={draft.discardDraft}
+      />
+      <Form form={form} layout="vertical" disabled={loading || submitting} onValuesChange={() => draft.scheduleSave()}>
         <Card title="Invoice Header Information" style={{ borderRadius: 4, marginBottom: 20 }}>
           <Row gutter={16}>
             <Col xs={24} md={12}>
