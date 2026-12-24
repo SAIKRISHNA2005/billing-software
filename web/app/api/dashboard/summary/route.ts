@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 import { computeVehicleAlerts } from '@/lib/server/vehicleAlertsHelper';
 
@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to fetch dashboard summary' },

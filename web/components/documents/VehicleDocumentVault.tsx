@@ -66,6 +66,7 @@ export const VehicleDocumentVault: React.FC<VehicleDocumentVaultProps> = ({
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [driveFolderUrl, setDriveFolderUrl] = useState<string | null>(null);
   const [driveFolderName, setDriveFolderName] = useState<string | null>(null);
+  const [driveAuthUrl, setDriveAuthUrl] = useState<string | null>(null);
   const [isDriveAuthorized, setIsDriveAuthorized] = useState<boolean>(true);
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -98,6 +99,11 @@ export const VehicleDocumentVault: React.FC<VehicleDocumentVaultProps> = ({
         }
         if (res.data.data.folderName) {
           setDriveFolderName(res.data.data.folderName);
+        }
+        if (typeof res.data.data.driveAuthUrl === 'string' && res.data.data.driveAuthUrl.startsWith('https://script.google.com/')) {
+          setDriveAuthUrl(res.data.data.driveAuthUrl);
+        } else {
+          setDriveAuthUrl(null);
         }
       } else {
         message.error(res.data?.message || 'Failed to load vehicle documents.');
@@ -431,16 +437,18 @@ export const VehicleDocumentVault: React.FC<VehicleDocumentVaultProps> = ({
                   </div>
                 </div>
                 <Space>
-                  <Button
-                    type="primary"
-                    size="small"
-                    icon={<GoogleOutlined />}
-                    href="https://script.google.com/d/1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs/edit"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    1-Click Authorize in Apps Script
-                  </Button>
+                  {driveAuthUrl && (
+                    <Button
+                      type="primary"
+                      size="small"
+                      icon={<GoogleOutlined />}
+                      href={driveAuthUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      1-Click Authorize in Apps Script
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     icon={<ReloadOutlined />}

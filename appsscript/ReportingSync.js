@@ -95,18 +95,36 @@ var ReportingSyncModule = (function () {
 
   var _cachedExternalSS = {};
 
+  var PRODUCTION_SCRIPT_ID = '1loTjhVuqP4DFJrChavoZWzfGj57sjZRneDGuzeLMBwo7BItcHV2bcBLs';
+
   function getSpreadsheet(propName, payloadId) {
     var id = (payloadId || '').trim();
     if (!id) {
       id = (PropertiesService.getScriptProperties().getProperty(propName) || '').trim();
     }
     if (!id) {
-      if (propName === 'DAILY_REPORT_SPREADSHEET_ID') id = '1nNV4hNa6C9AV929jrWP3uT_0wXXH4Cl-ESJ1LpZ6Jio';
-      if (propName === 'COMPANY_REPORT_SPREADSHEET_ID') id = '1yTJ8wkzCP0zkYfwtBh0xChEfL7GKk5jOGzl2UmPYYHk';
-      if (propName === 'PROCESSED_BILLS_SPREADSHEET_ID') id = '1ZhoTFFOARxJiTtnEKyuljFmgTmMWXdxTkVCkuBsH1Ug';
+      // Fail-closed isolation: NEVER fall back to Production report workbooks outside Production.
+      var runningScriptId = '';
+      try {
+        if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getScriptId === 'function') {
+          runningScriptId = String(ScriptApp.getScriptId() || '').trim();
+        }
+      } catch (sidErr) {
+        console.warn('[ReportingSync] Unable to inspect running Script ID:', sidErr && sidErr.message ? sidErr.message : sidErr);
+      }
+      if (runningScriptId === PRODUCTION_SCRIPT_ID) {
+        if (propName === 'DAILY_REPORT_SPREADSHEET_ID') id = '1nNV4hNa6C9AV929jrWP3uT_0wXXH4Cl-ESJ1LpZ6Jio';
+        if (propName === 'COMPANY_REPORT_SPREADSHEET_ID') id = '1yTJ8wkzCP0zkYfwtBh0xChEfL7GKk5jOGzl2UmPYYHk';
+        if (propName === 'PROCESSED_BILLS_SPREADSHEET_ID') id = '1ZhoTFFOARxJiTtnEKyuljFmgTmMWXdxTkVCkuBsH1Ug';
+        if (id) {
+          console.warn('[ReportingSync] Script Property ' + propName + ' is unset in Production; using pinned Production workbook fallback.');
+        }
+      }
     }
     if (!id) {
-      throw new Error('Spreadsheet ID for ' + propName + ' is not configured.');
+      var cfgErr = new Error('REPORTING_CONFIG_MISSING: Spreadsheet ID for ' + propName + ' is not configured for this environment.');
+      cfgErr.code = 'CONFIG_MISSING';
+      throw cfgErr;
     }
     if (_cachedExternalSS[id]) {
       return _cachedExternalSS[id];
@@ -126,7 +144,9 @@ var ReportingSyncModule = (function () {
     sheet.setFrozenRows(1);
     try {
       sheet.hideColumns(headers.length);
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[ReportingSync] Could not hide metadata column on "' + sheet.getName() + '":', e && e.message ? e.message : e);
+    }
   }
 
   /**
@@ -684,7 +704,9 @@ var ReportingSyncModule = (function () {
       if (existingSheets[es].getName() !== '__temp_init__') {
         try {
           clientSS.deleteSheet(existingSheets[es]);
-        } catch (delErr) {}
+        } catch (delErr) {
+          console.warn('[ReportingSync] Could not delete existing client sheet "' + existingSheets[es].getName() + '":', delErr && delErr.message ? delErr.message : delErr);
+        }
       }
     }
 
@@ -717,7 +739,9 @@ var ReportingSyncModule = (function () {
 
     try {
       clientSS.deleteSheet(tempSheet);
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[ReportingSync] Could not delete temporary "__temp_init__" sheet:', e && e.message ? e.message : e);
+    }
 
     var billsSS = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
     var billsSheet = billsSS.getSheetByName('Processed Bills');
@@ -767,7 +791,9 @@ var ReportingSyncModule = (function () {
       if (defaultBillSheet && billsSS.getSheets().length > 1) {
         billsSS.deleteSheet(defaultBillSheet);
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[ReportingSync] Could not remove default "Sheet1" from Processed Bills workbook:', e && e.message ? e.message : e);
+    }
 
     return {
       success: true,

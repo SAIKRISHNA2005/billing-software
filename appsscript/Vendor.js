@@ -133,11 +133,17 @@ const VendorModule = {
       return true;
     });
 
-    // 2. Summary totals before pagination
-    let totalAmount = 0;
+    // 2. Summary totals before pagination (integer paise to prevent float drift)
+    let totalAmountPaise = 0;
     filtered.forEach((p) => {
-      totalAmount += parseFloat(p.amount) || 0;
+      const pVal = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function')
+        ? FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false })
+        : Math.max(0, Math.round((Number(p.amount) || 0) * 100));
+      totalAmountPaise += pVal;
     });
+    const totalAmount = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
+      ? FinanceUtils.paiseToRupeesNumber(totalAmountPaise)
+      : Math.round(totalAmountPaise) / 100;
 
     // 3. Sort
     const sortField = params.sortField || 'paymentDate';
@@ -677,7 +683,15 @@ const VendorModule = {
     filteredPayments.forEach((p) => {
       const vId = p.vendorId || 'NO_VENDOR';
       if (!paymentsByVendor[vId]) paymentsByVendor[vId] = 0;
-      paymentsByVendor[vId] += parseFloat(p.amount) || 0;
+      const amtPaise = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function')
+        ? FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false })
+        : Math.max(0, Math.round((Number(p.amount) || 0) * 100));
+      paymentsByVendor[vId] += amtPaise;
+    });
+    Object.keys(paymentsByVendor).forEach((vId) => {
+      paymentsByVendor[vId] = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
+        ? FinanceUtils.paiseToRupeesNumber(paymentsByVendor[vId])
+        : Math.round(paymentsByVendor[vId]) / 100;
     });
 
     // Build report rows

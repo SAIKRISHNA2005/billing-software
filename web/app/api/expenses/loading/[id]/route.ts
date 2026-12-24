@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 interface RouteContext {
@@ -74,7 +74,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       { id: params.id, patch: parseResult.data },
       sessionToken
     );
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to update loading expense';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -92,7 +92,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     }
 
     const result = await callAppsScript('loadingExpense.delete', { id: params.id }, sessionToken);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to delete loading expense';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

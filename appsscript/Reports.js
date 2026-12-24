@@ -102,27 +102,43 @@ var ReportsModule = (function () {
       return b.status === 'PROCESSED' && (procDate === targetDate || isViewAll);
     });
 
-    var totalBillingToday = 0;
+    var _toPaise = function (v) {
+      if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function') {
+        return FinanceUtils.parseOptionalStoredToPaise(v, { allowNegative: false });
+      }
+      var n = Number(v);
+      return !isFinite(n) || n < 0 ? 0 : Math.round(n * 100);
+    };
+    var _toRupees = function (p) {
+      return (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
+        ? FinanceUtils.paiseToRupeesNumber(p)
+        : Math.round(p) / 100;
+    };
+
+    var totalBillingTodayPaise = 0;
     todayBills.forEach(function (b) {
-      totalBillingToday += parseFloat(b.totalAmount) || 0;
+      totalBillingTodayPaise += _toPaise(b.totalAmount);
     });
+    var totalBillingToday = _toRupees(totalBillingTodayPaise);
 
     // 5. Total Expenses today (loading + general)
-    var todayLoadingExpTotal = 0;
+    var todayLoadingExpTotalPaise = 0;
     loadingExps.forEach(function (x) {
       if (formatDateISO(x.expenseDate || x.createdAt) === targetDate || isViewAll) {
-        todayLoadingExpTotal += parseFloat(x.amount) || 0;
+        todayLoadingExpTotalPaise += _toPaise(x.amount);
       }
     });
 
-    var todayGeneralExpTotal = 0;
+    var todayGeneralExpTotalPaise = 0;
     generalExps.forEach(function (x) {
       if (formatDateISO(x.expenseDate || x.createdAt) === targetDate || isViewAll) {
-        todayGeneralExpTotal += parseFloat(x.amount) || 0;
+        todayGeneralExpTotalPaise += _toPaise(x.amount);
       }
     });
 
-    var totalExpensesToday = todayLoadingExpTotal + todayGeneralExpTotal;
+    var todayLoadingExpTotal = _toRupees(todayLoadingExpTotalPaise);
+    var todayGeneralExpTotal = _toRupees(todayGeneralExpTotalPaise);
+    var totalExpensesToday = _toRupees(todayLoadingExpTotalPaise + todayGeneralExpTotalPaise);
 
     var movements = SheetRepoModule.getAllRows('movements').filter(function (m) { return !m.deletedAt; });
     var movMap = {};
@@ -198,7 +214,7 @@ var ReportsModule = (function () {
       completedJobs: todayCompleted.length,
       pendingJobs: todayPending.length,
       billsGenerated: todayBills.length > 0 ? todayBills.length : bills.length,
-      totalBilling: totalBillingToday > 0 ? totalBillingToday : bills.reduce(function (sum, b) { return sum + (parseFloat(b.totalAmount) || 0); }, 0),
+      totalBilling: totalBillingToday > 0 ? totalBillingToday : _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0)),
       totalExpenses: totalExpensesToday,
       loadingExpensesTotal: todayLoadingExpTotal,
       generalExpensesTotal: todayGeneralExpTotal,
@@ -240,13 +256,22 @@ var ReportsModule = (function () {
       enquiries = enquiries.filter(function (e) { return formatDateISO(e.createdAt) <= params.dateTo; });
     }
 
-    // Group billing by companyId
-    var companyBillingMap = {};
+    // Group billing by companyId (integer paise)
+    var companyBillingMapPaise = {};
     bills.forEach(function (b) {
       if (b.status === 'PROCESSED') {
         var cid = b.companyId || 'UNKNOWN';
-        companyBillingMap[cid] = (companyBillingMap[cid] || 0) + (parseFloat(b.totalAmount) || 0);
+        var amtP = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function')
+          ? FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false })
+          : Math.max(0, Math.round((Number(b.totalAmount) || 0) * 100));
+        companyBillingMapPaise[cid] = (companyBillingMapPaise[cid] || 0) + amtP;
       }
+    });
+    var companyBillingMap = {};
+    Object.keys(companyBillingMapPaise).forEach(function (cid) {
+      companyBillingMap[cid] = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
+        ? FinanceUtils.paiseToRupeesNumber(companyBillingMapPaise[cid])
+        : Math.round(companyBillingMapPaise[cid]) / 100;
     });
 
     // Group enquiries by companyId

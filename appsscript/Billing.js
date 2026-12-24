@@ -183,7 +183,7 @@ var BillingModule = (function () {
     }
     var billId = entry.billId;
     var snapshots = {};
-    try { snapshots = JSON.parse(entry.enquirySnapshotsJson || '{}'); } catch (e) {}
+    try { snapshots = JSON.parse(entry.enquirySnapshotsJson || '{}'); } catch (e) { console.warn('[BillingModule] Invalid enquirySnapshotsJson in journal:', e && e.message ? e.message : e); }
     var enquiryIds = [];
     try { enquiryIds = JSON.parse(entry.enquiryIdsJson || '[]'); } catch (e) {}
 
@@ -761,7 +761,9 @@ var BillingModule = (function () {
               capturedAt: now,
             });
           }
-        } catch (sErr) {}
+        } catch (sErr) {
+          console.warn('[BillingModule] Unable to capture companySnapshotJson during processBill:', sErr && sErr.message ? sErr.message : sErr);
+        }
       }
 
       if (typeof SheetRepoModule.ensureSchemaColumns === 'function') {
@@ -1049,7 +1051,7 @@ var BillingModule = (function () {
       }
 
       var snap = {};
-      try { snap = JSON.parse(freshEntry.enquirySnapshotsJson || '{}'); } catch (e) {}
+      try { snap = JSON.parse(freshEntry.enquirySnapshotsJson || '{}'); } catch (e) { console.warn('[BillingModule] Invalid enquirySnapshotsJson during recovery:', e && e.message ? e.message : e); }
       var beforeBill = snap.beforeBill || null;
       var beforeItems = Array.isArray(snap.beforeItems) ? snap.beforeItems : [];
       var currentBill = getBillRecord(freshEntry.billId);

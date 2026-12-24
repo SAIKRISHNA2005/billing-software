@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest) {
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     const all = searchParams.get('all') || '';
 
     const result = await callAppsScript('reports.daily', { date, all }, sessionToken);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to fetch daily report' },

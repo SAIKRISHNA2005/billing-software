@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 import { computeVehicleAlerts } from '@/lib/server/vehicleAlertsHelper';
 
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     // First try backend action
     const backendResult = await callAppsScript<VehicleAlert[]>('vehicles.alerts', {}, sessionToken);
     if (backendResult.success && Array.isArray(backendResult.data)) {
-      return NextResponse.json(backendResult);
+      return NextResponse.json(backendResult, { status: getHttpStatusForApiResponse(backendResult) });
     }
 
     // Fallback calculation directly in Next.js from vehicle list if backend action is warming up

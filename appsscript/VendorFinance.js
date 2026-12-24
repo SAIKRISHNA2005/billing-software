@@ -13,36 +13,52 @@
  * @param {Array<object>} [vendorPayments] - Optional list of vendor payments recorded for this enquiry
  * @returns {object} Breakdown of vendor payable values
  */
+function _vfToPaise(val) {
+  if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function') {
+    return FinanceUtils.parseOptionalStoredToPaise(val, { allowNegative: false });
+  }
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 100);
+}
+
+function _vfToRupees(paise) {
+  if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function') {
+    return FinanceUtils.paiseToRupeesNumber(paise);
+  }
+  return Math.round(paise) / 100;
+}
+
 function computeVendorPayable(enquiry, vendorPayments) {
-  const advance = parseFloat(enquiry?.advanceAmount) || 0;
-  const extraAdvance = parseFloat(enquiry?.extraAdvance) || 0;
-  const diesel = parseFloat(enquiry?.dieselAmount) || 0;
-  const halting = parseFloat(enquiry?.haltingAmount) || 0;
-  const bonus = parseFloat(enquiry?.bonus) || 0;
+  const advancePaise = _vfToPaise(enquiry?.advanceAmount);
+  const extraAdvancePaise = _vfToPaise(enquiry?.extraAdvance);
+  const dieselPaise = _vfToPaise(enquiry?.dieselAmount);
+  const haltingPaise = _vfToPaise(enquiry?.haltingAmount);
+  const bonusPaise = _vfToPaise(enquiry?.bonus);
 
-  const totalPayable = advance + extraAdvance + diesel + halting + bonus;
+  const totalPayablePaise = advancePaise + extraAdvancePaise + dieselPaise + haltingPaise + bonusPaise;
 
-  let totalPaid = 0;
+  let totalPaidPaise = 0;
   if (Array.isArray(vendorPayments)) {
     for (let i = 0; i < vendorPayments.length; i++) {
       const p = vendorPayments[i];
       if (!p.deletedAt) {
-        totalPaid += parseFloat(p.amount) || 0;
+        totalPaidPaise += _vfToPaise(p.amount);
       }
     }
   }
 
-  const balance = totalPayable - totalPaid;
+  const balancePaise = totalPayablePaise - totalPaidPaise;
 
   return {
-    advance,
-    extraAdvance,
-    diesel,
-    halting,
-    bonus,
-    totalPayable: Math.round(totalPayable * 100) / 100,
-    totalPaid: Math.round(totalPaid * 100) / 100,
-    balance: Math.round(balance * 100) / 100,
+    advance: _vfToRupees(advancePaise),
+    extraAdvance: _vfToRupees(extraAdvancePaise),
+    diesel: _vfToRupees(dieselPaise),
+    halting: _vfToRupees(haltingPaise),
+    bonus: _vfToRupees(bonusPaise),
+    totalPayable: _vfToRupees(totalPayablePaise),
+    totalPaid: _vfToRupees(totalPaidPaise),
+    balance: _vfToRupees(balancePaise),
   };
 }
 

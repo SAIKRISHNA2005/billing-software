@@ -20,6 +20,26 @@ interface LoginResponseData {
 
 export async function POST(req: NextRequest) {
   try {
+    // Reject cross-origin login requests (CSRF defense-in-depth alongside SameSite=Lax)
+    const originHeader = req.headers.get('origin');
+    const hostHeader = req.headers.get('x-forwarded-host') || req.headers.get('host');
+    if (originHeader && hostHeader) {
+      try {
+        const originHost = new URL(originHeader).host;
+        if (originHost !== hostHeader) {
+          return NextResponse.json(
+            { success: false, data: null, message: 'Forbidden: Cross-origin request rejected' },
+            { status: 403 }
+          );
+        }
+      } catch {
+        return NextResponse.json(
+          { success: false, data: null, message: 'Forbidden: Invalid Origin header' },
+          { status: 403 }
+        );
+      }
+    }
+
     const body = await req.json();
     const parseResult = LoginSchema.safeParse(body);
 
@@ -65,7 +85,7 @@ export async function POST(req: NextRequest) {
       if (city && country) {
         location = `${city}, ${region ? region + ', ' : ''}${country}`;
       } else {
-        location = 'Chennai, Tamil Nadu, India';
+        location = 'Unknown location';
       }
     }
 

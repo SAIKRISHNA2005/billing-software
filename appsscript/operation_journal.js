@@ -89,7 +89,9 @@ var OperationJournalModule = (function () {
       try {
         var parsed = JSON.parse(existingHistoryJson);
         if (Array.isArray(parsed)) hist = parsed;
-      } catch (e) {}
+      } catch (e) {
+        console.warn('[OperationJournal] Failed to parse transition history JSON:', e && e.message ? e.message : e);
+      }
     }
     hist.push({
       step: step,
@@ -128,7 +130,9 @@ var OperationJournalModule = (function () {
       var ids = [];
       try {
         ids = JSON.parse(entry.enquiryIdsJson || '[]');
-      } catch (e) {}
+      } catch (e) {
+        console.warn('[OperationJournal] Failed to parse enquiryIdsJson:', e && e.message ? e.message : e);
+      }
       for (var k = 0; k < enquiryIds.length; k++) {
         if (ids.indexOf(enquiryIds[k]) !== -1) {
           return { conflict: true, conflictingOperationId: entry.operationId, enquiryId: enquiryIds[k] };

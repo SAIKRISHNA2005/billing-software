@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runInitialFullSync } from '@/lib/server/reportSyncService';
+import { getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function POST(req: NextRequest) {
@@ -13,7 +14,7 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await runInitialFullSync(sessionToken);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       {

@@ -82,7 +82,12 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     }
 
     const { id } = params;
-    const result = await callAppsScript('enquiry.delete', { id }, sessionToken);
+    const expectedUpdatedAt = new URL(req.url).searchParams.get('expectedUpdatedAt') || undefined;
+    const result = await callAppsScript(
+      'enquiry.delete',
+      { id, ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) },
+      sessionToken
+    );
     if (result.success) {
       const { deleteEnquiryFromReports } = await import('@/lib/server/reportSyncService');
       deleteEnquiryFromReports(id, undefined, sessionToken).catch((err) =>

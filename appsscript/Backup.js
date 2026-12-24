@@ -424,6 +424,7 @@ var BackupModule = (function() {
     var env = _getEnv(deps);
     if (!env.sheetRepo) return;
     try {
+      var runningEnv = (summaryObj && summaryObj.environment) ? summaryObj.environment : 'unknown';
       env.sheetRepo.insertRow('audit_logs', {
         id: env.utilities ? env.utilities.getUuid() : 'AUD-' + env.nowFn().getTime(),
         timestamp: env.nowFn().toISOString(),
@@ -433,11 +434,11 @@ var BackupModule = (function() {
         oldValue: '',
         newValue: JSON.stringify(summaryObj || {}),
         userId: actor || 'system',
-        location: 'staging',
+        location: runningEnv,
         ipAddress: '',
       }, actor || 'system');
     } catch (e) {
-      // Never fail backup/restore solely because audit append failed
+      console.warn('[BackupModule] Audit log append failed:', e && e.message ? e.message : e);
     }
   }
 
@@ -664,13 +665,18 @@ var BackupModule = (function() {
     var initiatedBy = opts.initiatedBy || 'system';
     var triggerType = opts.triggerType || 'manual';
 
+    var envLabel = guard.environment === 'production' ? 'Production' : 'Staging';
+    var manifestPrefix = guard.environment === 'production' ? 'TMS_PRODUCTION_MANIFEST_' : 'TMS_STAGING_MANIFEST_';
+    var failedManifestPrefix = guard.environment === 'production' ? 'TMS_PRODUCTION_FAILED_MANIFEST_' : 'TMS_STAGING_FAILED_MANIFEST_';
+
     var lock = env.lockService ? env.lockService.getScriptLock() : null;
     if (lock) {
       var acquired = lock.tryLock(10000);
       if (!acquired) {
         var lockErr = new Error('BACKUP_ALREADY_RUNNING: Could not acquire ScriptLock.');
-        sendFailureNotification('[TMS Staging Backup] Overlap/Lock Skipped: ' + runId, {
+        sendFailureNotification('[TMS ' + envLabel + ' Backup] Overlap/Lock Skipped: ' + runId, {
           runId: runId,
+          environment: guard.environment,
           reason: lockErr.message,
         }, deps);
         throw lockErr;
@@ -737,7 +743,7 @@ var BackupModule = (function() {
       manifest.status = 'VERIFIED';
 
       // Write JSON manifest into Drive backup folder
-      var manifestFileName = 'TMS_STAGING_MANIFEST_' + runId + '.json';
+      var manifestFileName = manifestPrefix + runId + '.json';
       var manifestFile = folder.createFile(manifestFileName, JSON.stringify(manifest, null, 2), 'application/json');
       var manifestFileId = manifestFile.getId();
 
@@ -802,7 +808,7 @@ var BackupModule = (function() {
         var failFolder = env.driveApp.getFolderById(manifest.folderId);
         if (failFolder) {
           var mf = failFolder.createFile(
-            'TMS_STAGING_FAILED_MANIFEST_' + runId + '.json',
+            failedManifestPrefix + runId + '.json',
             JSON.stringify(manifest, null, 2),
             'application/json'
           );
@@ -832,12 +838,13 @@ var BackupModule = (function() {
       }, deps);
 
       _safeAuditLog('BACKUP_FAILED', initiatedBy, runId, {
+        environment: guard.environment,
         errorMessage: errMsg,
         partialFiles: createdFiles,
       }, deps);
 
       var notifyResult = sendFailureNotification(
-        '[TMS Staging Backup FAILED] ' + runId,
+        '[TMS ' + envLabel + ' Backup FAILED] ' + runId,
         {
           runId: runId,
           environment: guard.environment,
@@ -855,7 +862,7 @@ var BackupModule = (function() {
     } finally {
       _releaseBackupOverlapGuard(runId, env);
       if (lock) {
-        try { lock.releaseLock(); } catch (e) {}
+        try { lock.releaseLock(); } catch (e) { console.warn('[BackupModule] Lock release failed:', e && e.message ? e.message : e); }
       }
     }
   }
@@ -994,7 +1001,9 @@ var BackupModule = (function() {
           try {
             var tmpFile = env.driveApp.getFileById(tmpId);
             if (tmpFile.moveTo) tmpFile.moveTo(folder);
-          } catch (mvErr) {}
+          } catch (mvErr) {
+            console.warn('[BackupModule] Temp file move failed:', mvErr && mvErr.message ? mvErr.message : mvErr);
+          }
         }
         targetIds[dk] = tmpId;
         createdDisposableIds.push(tmpId);
@@ -1075,11 +1084,13 @@ var BackupModule = (function() {
         for (var cl = 0; cl < createdDisposableIds.length; cl++) {
           try {
             env.driveApp.getFileById(createdDisposableIds[cl]).setTrashed(true);
-          } catch (clErr) {}
+          } catch (clErr) {
+            console.warn('[BackupModule] Disposable restore cleanup failed:', clErr && clErr.message ? clErr.message : clErr);
+          }
         }
       }
       if (props) {
-        try { props.deleteProperty('BACKUP_ACTIVE_RESTORE_RUN_ID'); } catch (e) {}
+        try { props.deleteProperty('BACKUP_ACTIVE_RESTORE_RUN_ID'); } catch (e) { console.warn('[BackupModule] Failed to clear active restore property:', e && e.message ? e.message : e); }
       }
     }
   }

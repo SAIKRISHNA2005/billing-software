@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken, SESSION_COOKIE_NAME } from '@/lib/server/session';
 
 const ChangePasswordSchema = z.object({
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
           message: result.message || 'Failed to change password',
           errors: result.errors,
         },
-        { status: 400 }
+        { status: getHttpStatusForApiResponse(result) }
       );
     }
 

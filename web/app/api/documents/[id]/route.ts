@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,7 @@ export async function GET(
     }
 
     const result = await callAppsScript('documents.get', { documentId: id }, sessionToken);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, data: null, message: error.message || 'Failed to fetch document' },
@@ -57,7 +57,7 @@ export async function DELETE(
     }
 
     const result = await callAppsScript('documents.delete', { documentId: id }, sessionToken);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, data: null, message: error.message || 'Failed to delete document' },
@@ -98,7 +98,7 @@ export async function PATCH(
     }
 
     const result = await callAppsScript('documents.rename', { documentId: id, fileName }, sessionToken);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, data: null, message: error.message || 'Failed to rename document' },

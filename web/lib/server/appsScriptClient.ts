@@ -81,6 +81,48 @@ export function getHttpStatusForApiResponse<T = unknown>(result: ApiResponse<T>)
 }
 
 /**
+ * Returns true only when retrying a failed transport call is safe
+ * (read-only action or explicit idempotencyKey supplied).
+ */
+export function isRetryableAppsScriptCall(action: string, payload?: unknown): boolean {
+  if (payload && typeof payload === 'object' && typeof (payload as Record<string, unknown>).idempotencyKey === 'string') {
+    if (((payload as Record<string, unknown>).idempotencyKey as string).trim().length >= 8) {
+      return true;
+    }
+  }
+  const act = String(action || '').trim().toLowerCase();
+  if (!act) return false;
+  if (
+    act === 'health' ||
+    act === 'auth.me' ||
+    act === 'documents.auth' ||
+    act === 'documents.folder' ||
+    act === 'documents.content' ||
+    act === 'enquiry.getnextnumbers' ||
+    act === 'settings.previewnextbillnumber' ||
+    act === 'reporting.inspectschemas' ||
+    act === 'sync.changes' ||
+    act === 'billpayment.ageing' ||
+    act === 'dashboard.summary' ||
+    act === 'vehicles.alerts' ||
+    act === 'vendor.trips' ||
+    act === 'vendor.report' ||
+    act.startsWith('export.') ||
+    act.startsWith('backup.verify') ||
+    act.startsWith('operations.')
+  ) {
+    return true;
+  }
+  return (
+    act.endsWith('.list') ||
+    act.endsWith('.get') ||
+    act.endsWith('.lookup') ||
+    act.endsWith('.bootstrap') ||
+    act.endsWith('.pending')
+  );
+}
+
+/**
  * Server-side helper function to invoke Google Apps Script Web App
  * STRICT RULE R5: Only invoked from Next.js server Route Handlers under /web/app/api/**.
  */
@@ -89,10 +131,9 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
   payload?: TPayload,
   sessionToken?: string | null
 ): Promise<ApiResponse<TResult>> {
-  // Resolve environment variable across multiple standard naming patterns
+  // Resolve server-only environment variable (never accept NEXT_PUBLIC_* for backend URL)
   const rawUrl =
     process.env.APPS_SCRIPT_EXEC_URL ||
-    process.env.NEXT_PUBLIC_APPS_SCRIPT_EXEC_URL ||
     process.env.APPSCRIPT_EXEC_URL ||
     process.env.APPS_SCRIPT_URL ||
     process.env.APPSCRIPT_URL;
@@ -124,8 +165,9 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
   });
 
   let lastError: unknown = null;
-  const maxAttempts = 4;
-  const backoffDelays = [2000, 4000, 8000];
+  const maxAttempts = isRetryableAppsScriptCall(action, payload) ? 3 : 1;
+  const backoffDelays = [1500, 3000];
+  const REQUEST_TIMEOUT_MS = 50000; // Stay below Vercel functions.maxDuration (60s)
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -138,7 +180,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
         },
         body: requestBody,
         redirect: 'follow',
-        signal: AbortSignal.timeout ? AbortSignal.timeout(120000) : undefined,
+        signal: AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
       });
 
       // If manual redirect is returned for any reason, follow location
@@ -148,7 +190,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
           response = await fetch(location, {
             method: 'GET',
             redirect: 'follow',
-            signal: AbortSignal.timeout ? AbortSignal.timeout(120000) : undefined,
+            signal: AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
           });
         }
       }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest) {
@@ -37,7 +37,9 @@ export async function GET(req: NextRequest) {
               if (singleRes && singleRes.success && singleRes.data) {
                 e = singleRes.data.enquiry || singleRes.data;
               }
-            } catch {}
+            } catch (enrichErr) {
+              console.warn('[BillingPending] Failed to enrich pending item:', item.enquiryId, enrichErr instanceof Error ? enrichErr.message : enrichErr);
+            }
           }
 
           if (e) {
@@ -68,7 +70,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to fetch pending bills' },

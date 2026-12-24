@@ -548,7 +548,9 @@ var IdempotencyModule = (function () {
           (typeof params.isRetryableFailureFn === 'function' && params.isRetryableFailureFn(execErr, operationId));
         var failStatus = (params.isMultiStep && !preWriteOrCompensated) ? 'RECONCILIATION_REQUIRED' : 'FAILED';
         if (targetSheet && targetRecordId) {
-          try { updateOperationRegistryStatus(operationId, failStatus); } catch (regFailErr) {}
+          try { updateOperationRegistryStatus(operationId, failStatus); } catch (regFailErr) {
+            console.warn('[IdempotencyModule] Failed to update operation_registry status for ' + operationId + ':', regFailErr && regFailErr.message ? regFailErr.message : regFailErr);
+          }
         }
         current.status = failStatus;
         current.errorMessage = execErr && execErr.message ? String(execErr.message).slice(0, 300) : 'Execution failed';

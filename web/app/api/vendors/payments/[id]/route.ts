@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 
 const UpdateVendorPaymentSchema = z.object({
@@ -11,6 +11,8 @@ const UpdateVendorPaymentSchema = z.object({
   mode: z.enum(['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'Other']).optional(),
   reference: z.string().optional(),
   notes: z.string().optional(),
+  expectedUpdatedAt: z.string().optional(),
+  idempotencyKey: z.string().min(8).max(128).optional(),
 });
 
 export async function GET(
@@ -28,7 +30,7 @@ export async function GET(
 
     const { id } = await params;
     const result = await callAppsScript('vendorPayment.get', { id }, sessionToken);
-    return NextResponse.json(result, { status: result.success ? 200 : 404 });
+    return NextResponse.json(result, { status: result.success ? 200 : (getHttpStatusForApiResponse(result) === 400 ? 404 : getHttpStatusForApiResponse(result)) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to retrieve vendor payment';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -68,7 +70,7 @@ export async function PUT(
       { id, ...parseResult.data },
       sessionToken
     );
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to update vendor payment';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
@@ -90,7 +92,7 @@ export async function DELETE(
 
     const { id } = await params;
     const result = await callAppsScript('vendorPayment.delete', { id }, sessionToken);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to delete vendor payment';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
