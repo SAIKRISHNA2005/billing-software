@@ -41,7 +41,8 @@ describe('Stage 2 Regression Tests (F-01, F-03..F-10)', () => {
 
   it('F-03: caps fetch timeout below Vercel maxDuration (60s) and does not retry non-idempotent POST', async () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'lib/server/appsScriptClient.ts'), 'utf8');
-    expect(src).toContain('REQUEST_TIMEOUT_MS = 50000');
+    expect(src).toContain('TOTAL_DEADLINE_MS = 52000');
+    expect(src).toContain('PER_ATTEMPT_TIMEOUT_MS = 20000');
     expect(src).not.toContain('timeout(120000)');
 
     process.env.APPS_SCRIPT_EXEC_URL = 'https://script.google.com/macros/s/TEST/exec';

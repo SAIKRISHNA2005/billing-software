@@ -167,12 +167,48 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
   let lastError: unknown = null;
   const maxAttempts = isRetryableAppsScriptCall(action, payload) ? 3 : 1;
   const backoffDelays = [1500, 3000];
-  const REQUEST_TIMEOUT_MS = 50000; // Stay below Vercel functions.maxDuration (60s)
+  const TOTAL_DEADLINE_MS = 52000; // Single wall-clock deadline below Vercel functions.maxDuration (60s)
+  const PER_ATTEMPT_TIMEOUT_MS = 20000; // Cap each individual outbound attempt at 20s
+  const MIN_RETRY_REMAINING_MS = 5000; // Do not start a retry when <5s remain
+  const deadlineAt = Date.now() + TOTAL_DEADLINE_MS;
+
+  const fetchWithAttemptTimeout = async (url: string, init: RequestInit): Promise<Response> => {
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error(`Apps Script deadline exceeded (${TOTAL_DEADLINE_MS}ms)`);
+    }
+    const timeoutMs = Math.min(PER_ATTEMPT_TIMEOUT_MS, remainingMs);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`Apps Script request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    try {
+      return await fetch(url, {
+        ...init,
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const canRetry = (attempt: number): boolean => {
+    if (attempt >= maxAttempts) return false;
+    const delayMs = backoffDelays[attempt - 1] ?? 1500;
+    const remainingMs = deadlineAt - Date.now();
+    return remainingMs >= MIN_RETRY_REMAINING_MS && remainingMs - delayMs >= MIN_RETRY_REMAINING_MS;
+  };
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (Date.now() >= deadlineAt) {
+      lastError = lastError || new Error(`Apps Script deadline exceeded (${TOTAL_DEADLINE_MS}ms)`);
+      break;
+    }
+
     try {
-      // Send POST with automatic redirect follow
-      let response = await fetch(execUrl, {
+      // Send POST with automatic redirect follow (uncached, bounded by remaining deadline)
+      let response = await fetchWithAttemptTimeout(execUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -180,17 +216,15 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
         },
         body: requestBody,
         redirect: 'follow',
-        signal: AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
       });
 
-      // If manual redirect is returned for any reason, follow location
+      // If manual redirect is returned for any reason, follow location without caching
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
         if (location) {
-          response = await fetch(location, {
+          response = await fetchWithAttemptTimeout(location, {
             method: 'GET',
             redirect: 'follow',
-            signal: AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
           });
         }
       }
@@ -200,7 +234,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
       // Check if response is HTML (Google authorization prompt or 404 page during warm-up)
       if (text.includes('<html') || text.includes('<!DOCTYPE html>')) {
         if (response.status === 404 || text.includes('404 Not Found') || text.includes('The requested URL was not found')) {
-          if (attempt < maxAttempts) {
+          if (canRetry(attempt)) {
             await new Promise((r) => setTimeout(r, backoffDelays[attempt - 1]));
             continue;
           }
@@ -227,7 +261,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
         const jsonResult = JSON.parse(text) as ApiResponse<TResult>;
         return jsonResult;
       } catch (parseErr) {
-        if (attempt < maxAttempts) {
+        if (canRetry(attempt)) {
           await new Promise((r) => setTimeout(r, backoffDelays[attempt - 1]));
           continue;
         }
@@ -240,7 +274,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
       }
     } catch (error: unknown) {
       lastError = error;
-      if (attempt < maxAttempts) {
+      if (canRetry(attempt)) {
         await new Promise((r) => setTimeout(r, backoffDelays[attempt - 1]));
         continue;
       }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { getHttpStatusForApiResponse } from './appsScriptClient';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callAppsScript, getHttpStatusForApiResponse } from './appsScriptClient';
 
 describe('getHttpStatusForApiResponse', () => {
   it('returns 200 when success is true', () => {
@@ -116,5 +116,143 @@ describe('getHttpStatusForApiResponse', () => {
         errors: [{ code: 'BACKEND_CONNECTION_ERROR', message: 'timeout' }],
       })
     ).toBe(500);
+  });
+});
+
+describe('F-21 cache: no-store and 52s wall-clock deadline enforcement', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    process.env.APPS_SCRIPT_EXEC_URL = 'https://script.google.com/macros/s/STAGING_TEST/exec';
+    process.env.APPS_SCRIPT_SHARED_SECRET = 'test-secret-0123456789';
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('passes cache: "no-store" on both initial POST and manual redirect GET calls', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://script.googleusercontent.com/macros/echo?user_content_key=abc' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: { ok: true }, message: 'OK', errors: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await callAppsScript('health');
+    expect(res.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+    expect(fetchMock.mock.calls[1][1]?.cache).toBe('no-store');
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('GET');
+  });
+
+  it('retries a retryable read-only call after a transient failure and succeeds', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('transient socket hang up'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: { ok: true }, message: 'OK', errors: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const promise = callAppsScript('auth.me', {}, 'sess-tok');
+    await vi.runAllTimersAsync();
+    const res = await promise;
+
+    expect(res.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts an individual slow attempt at 20s and respects the 52s total deadline', async () => {
+    vi.useFakeTimers();
+    const seenSignals: AbortSignal[] = [];
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      const sig = init?.signal as AbortSignal;
+      seenSignals.push(sig);
+      return new Promise<Response>((_resolve, reject) => {
+        sig.addEventListener('abort', () => reject(sig.reason || new Error('aborted')));
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const start = Date.now();
+    const promise = callAppsScript('auth.me', {}, 'sess-tok');
+    await vi.runAllTimersAsync();
+    const res = await promise;
+    const elapsed = Date.now() - start;
+
+    expect(res.success).toBe(false);
+    expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
+    // Attempt 1 (20s) + backoff (1.5s) + Attempt 2 (20s) + backoff (3s) + Attempt 3 (7.5s remaining >= 5s) = 52s cap!
+    expect(elapsed).toBeLessThanOrEqual(52000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(seenSignals.every((s) => s.aborted)).toBe(true);
+  });
+
+  it('stops retrying when fewer than 5 seconds remain in the 52s deadline', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    let resolvedAt = 0;
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      calls++;
+      const sig = init?.signal as AbortSignal;
+      return new Promise<Response>((_resolve, reject) => {
+        const inner = setTimeout(() => reject(new Error(`slow error ${calls}`)), 26500);
+        sig.addEventListener('abort', () => {
+          clearTimeout(inner);
+          reject(sig.reason || new Error(`timeout ${calls}`));
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const start = Date.now();
+    const promise = callAppsScript('health').then((r) => {
+      resolvedAt = Date.now() - start;
+      return r;
+    });
+    await vi.runAllTimersAsync();
+    const res = await promise;
+
+    expect(res.success).toBe(false);
+    expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
+    expect(resolvedAt).toBeLessThanOrEqual(52000);
+  });
+
+  it('skips retry immediately when remaining deadline is below 5000ms', async () => {
+    const nowSpy = vi.spyOn(Date, 'now');
+    // t=0 at deadline init; t=48000 right after first fetch rejects (only 4000ms left < 5000ms)
+    nowSpy
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(0)
+      .mockReturnValue(48000);
+
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error('slow transient failure'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await callAppsScript('health');
+    expect(res.success).toBe(false);
+    expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
