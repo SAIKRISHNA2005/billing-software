@@ -406,8 +406,14 @@ const ACTION_HANDLERS = {
       },
     });
   },
-  'bill.get': function(payload, sessionToken) { return BillingModule.getBill(payload.id); },
-  'bill.list': function(payload, sessionToken) { return BillingModule.listBills(payload); },
+  'bill.get': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return BillingModule.getBill(payload.id);
+  },
+  'bill.list': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return BillingModule.listBills(payload);
+  },
   'bill.processed.bootstrap': function(payload, sessionToken) {
     return {
       bills: BillingModule.listBills(payload),
@@ -417,13 +423,28 @@ const ACTION_HANDLERS = {
   },
 
   // Reports Module Actions (Phase 16)
-  'reports.daily': function(payload, sessionToken) { return ReportsModule.getDailyReport(payload); },
-  'reports.company': function(payload, sessionToken) { return ReportsModule.getCompanyReport(payload); },
-  'reports.billing': function(payload, sessionToken) { return ReportsModule.getBillingReport(payload); },
+  'reports.daily': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportsModule.getDailyReport(payload);
+  },
+  'reports.company': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportsModule.getCompanyReport(payload);
+  },
+  'reports.billing': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ReportsModule.getBillingReport(payload);
+  },
 
   // Excel & Export Module Actions (Phase 17)
-  'export.masterXlsx': function(payload, sessionToken) { return ExportModule.exportMasterXlsx(); },
-  'export.reportCsv': function(payload, sessionToken) { return ExportModule.exportReportCsv(payload); },
+  'export.masterXlsx': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ExportModule.exportMasterXlsx();
+  },
+  'export.reportCsv': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return ExportModule.exportReportCsv(payload);
+  },
 
   // PDF Module Action (Phase 14)
   'bill.generatePdf': function(payload, sessionToken) { return PDFModule.generateBillPdf(payload, sessionToken); },
