@@ -87,8 +87,9 @@ describe('F-20 Apps Script Defense-in-Depth Session Authorization', () => {
 
   it('keeps shared-secret verification in doPost before invoking ACTION_HANDLERS', () => {
     const code = fs.readFileSync(path.join(RC_APPSSCRIPT, 'Code.js'), 'utf8');
-    const secretIdx = code.indexOf('if (!incomingSecret || incomingSecret !== configuredSecret)');
+    const secretIdx = code.indexOf('if (!incomingSecret || !secretMatch)');
     const dispatchIdx = code.indexOf('const result = handler(payload, sessionToken);');
+    expect(code).toContain('FinanceUtils.constantTimeEqual');
     expect(secretIdx).toBeGreaterThan(-1);
     expect(dispatchIdx).toBeGreaterThan(secretIdx);
   });

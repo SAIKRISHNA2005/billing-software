@@ -6,7 +6,7 @@ import { generateBillPdfBuffer, generateBillPdfBase64 } from '@/lib/server/pdf/b
 
 export async function GET(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const sessionToken = await getSessionToken();
@@ -14,7 +14,7 @@ export async function GET(
       return NextResponse.json({ success: false, message: 'Unauthorized session' }, { status: 401 });
     }
 
-    const billId = params.id;
+    const billId = (await params).id;
     if (!billId || !billId.trim()) {
       return NextResponse.json({ success: false, message: 'Bill ID is required' }, { status: 400 });
     }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button, Result } from 'antd';
 
 export default function AppSectionError({
@@ -10,6 +11,8 @@ export default function AppSectionError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
+
   useEffect(() => {
     console.error('[AppSectionError]', error);
   }, [error]);
@@ -24,7 +27,7 @@ export default function AppSectionError({
           <Button type="primary" key="retry" onClick={() => reset()}>
             Retry
           </Button>,
-          <Button key="dashboard" onClick={() => { window.location.href = '/dashboard'; }}>
+          <Button key="dashboard" onClick={() => router.push('/dashboard')}>
             Dashboard
           </Button>,
         ]}

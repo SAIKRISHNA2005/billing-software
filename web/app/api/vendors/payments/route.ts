@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
+import { parseJsonObject } from '@/lib/server/validation';
 
 const CreateVendorPaymentSchema = z.object({
   vendorId: z.string().min(1, 'Vendor is required'),
@@ -16,7 +17,7 @@ const CreateVendorPaymentSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -56,15 +57,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
+    const __parsed_body = await parseJsonObject(req);
+    if (!__parsed_body.ok) {
+      return NextResponse.json(__parsed_body.body, { status: __parsed_body.status });
+    }
+    const body = __parsed_body.data;
     const parseResult = CreateVendorPaymentSchema.safeParse(body);
     if (!parseResult.success) {
       return NextResponse.json(
         {
           success: false,
           data: null,
-          message: parseResult.error.errors[0]?.message || 'Invalid input data',
-          errors: parseResult.error.errors,
+          message: parseResult.error.issues[0]?.message || 'Invalid input data',
+          errors: parseResult.error.issues,
         },
         { status: 400 }
       );

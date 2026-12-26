@@ -127,7 +127,8 @@ export default function VendorPaymentsPage() {
   }, [page, pageSize, searchText, vendorFilter, modeFilter, dateRange]);
 
   useEffect(() => {
-    fetchPayments();
+    const t = setTimeout(() => { void fetchPayments(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchPayments]);
 
   // When vendor changes in modal, load vendor trips & pending balance

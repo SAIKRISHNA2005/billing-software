@@ -4,7 +4,7 @@ import { getSessionToken } from '@/lib/server/session';
 
 export async function GET(req: NextRequest) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json({ success: false, message: 'Unauthorized session' }, { status: 401 });
     }

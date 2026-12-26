@@ -1,19 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
+import { MasterEntityPayloadSchema, validateBody, parseJsonObject } from '@/lib/server/validation';
 
 interface RouteContext {
-  params: {
+  params: Promise<{
     entity: string;
     id: string;
-  };
+  }>;
 }
 
 const VALID_ENTITIES = ['companies', 'clients', 'vendors', 'vehicles', 'drivers'];
 
 export async function GET(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { entity, id } = params;
+    const { entity, id } = await params;
     if (!VALID_ENTITIES.includes(entity)) {
       return NextResponse.json(
         { success: false, data: null, message: `Invalid master data entity: ${entity}` },
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 
 export async function PUT(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -49,7 +50,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { entity, id } = params;
+    const { entity, id } = await params;
     if (!VALID_ENTITIES.includes(entity)) {
       return NextResponse.json(
         { success: false, data: null, message: `Invalid master data entity: ${entity}` },
@@ -57,7 +58,16 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const body = await req.json();
+    const __parsed___raw_body = await parseJsonObject(req);
+    if (!__parsed___raw_body.ok) {
+      return NextResponse.json(__parsed___raw_body.body, { status: __parsed___raw_body.status });
+    }
+    const __raw_body = __parsed___raw_body.data;
+    const __val_body = validateBody(__raw_body, MasterEntityPayloadSchema);
+    if (!__val_body.ok) {
+      return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
+    }
+    const body = __val_body.data as any;
     const action = `${entity}.update`;
     const result = await callAppsScript(action, { id, patch: body }, sessionToken);
 
@@ -70,7 +80,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
 
 export async function DELETE(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -78,7 +88,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { entity, id } = params;
+    const { entity, id } = await params;
     if (!VALID_ENTITIES.includes(entity)) {
       return NextResponse.json(
         { success: false, data: null, message: `Invalid master data entity: ${entity}` },
@@ -98,7 +108,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
 
 export async function PATCH(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -106,7 +116,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { entity, id } = params;
+    const { entity, id } = await params;
     if (!VALID_ENTITIES.includes(entity)) {
       return NextResponse.json(
         { success: false, data: null, message: `Invalid master data entity: ${entity}` },
@@ -114,7 +124,12 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const body = await req.json();
+    const __raw_body = await req.json();
+    const __val_body = validateBody(__raw_body, MasterEntityPayloadSchema);
+    if (!__val_body.ok) {
+      return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
+    }
+    const body = __val_body.data as any;
     const action = body.action === 'reactivate' ? `${entity}.reactivate` : `${entity}.deactivate`;
     const result = await callAppsScript(action, { id }, sessionToken);
 

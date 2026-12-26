@@ -8,6 +8,11 @@ import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
 import { formatCurrencyINR } from '@/lib/utils/format';
+import {
+  fetchAllBillsPages,
+  sumPendingReceivablesINR,
+  enrichPaymentClientNames,
+} from '@/lib/utils/billingPayments';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -17,6 +22,7 @@ export default function ClientPaymentsPage() {
   const [loading, setLoading] = useState(false);
   const [payments, setPayments] = useState<any[]>([]);
   const [bills, setBills] = useState<any[]>([]);
+  const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
 
   // Filter state
   const [selectedMode, setSelectedMode] = useState<string | undefined>();
@@ -30,18 +36,20 @@ export default function ClientPaymentsPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [payRes, billRes] = await Promise.all([
+      const [payRes, billsBundle] = await Promise.all([
         axios.get('/api/billing/payments'),
-        axios.get('/api/billing/bills'),
+        fetchAllBillsPages(async (page, limit) => {
+          const r = await axios.get('/api/billing/bills', { params: { page, limit } });
+          return r.data;
+        }),
       ]);
 
+      setBills(billsBundle.bills);
+      setClients(billsBundle.clients);
       if (payRes.data && payRes.data.success) {
         const payData = payRes.data.data;
-        setPayments(Array.isArray(payData) ? payData : (payData?.items || []));
-      }
-      if (billRes.data && billRes.data.success) {
-        const billData = billRes.data.data;
-        setBills(Array.isArray(billData) ? billData : (billData?.items || []));
+        const rawPayments = Array.isArray(payData) ? payData : (payData?.items || []);
+        setPayments(enrichPaymentClientNames(rawPayments, billsBundle.bills, billsBundle.clients));
       }
     } catch (err: any) {
       message.error('Failed to load payments data');
@@ -51,7 +59,8 @@ export default function ClientPaymentsPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    const t = setTimeout(() => { void fetchData(); }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const draft = useAutoSaveDraft({
@@ -118,13 +127,13 @@ export default function ClientPaymentsPage() {
     return true;
   });
 
-  const totalCollected = filteredPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-  const totalBillsPending = bills.reduce((sum, b) => sum + (Number(b.pendingAmount || 0)), 0);
+  const totalCollected = filteredPayments.reduce((sum, p) => sum + Math.round((Number(p.amount) || 0) * 100), 0) / 100;
+  const totalBillsPending = sumPendingReceivablesINR(bills);
 
   const columns = [
     { title: 'Payment ID', dataIndex: 'id', key: 'id', render: (val: string) => <Text strong style={{ color: '#17324D' }}>{val}</Text> },
     { title: 'Bill Number', dataIndex: 'billNumber', key: 'billNumber' },
-    { title: 'Client Name', dataIndex: 'clientName', key: 'clientName', render: (val: string) => <strong>{val}</strong> },
+    { title: 'Client Name', dataIndex: 'clientName', key: 'clientName', render: (val: string) => <strong>{val || '-'}</strong> },
     { title: 'Date', dataIndex: 'paymentDate', key: 'paymentDate', render: (val: string) => (val ? dayjs(val).format('DD-MM-YYYY') : '-') },
     {
       title: 'Payment Mode',
@@ -250,7 +259,7 @@ export default function ClientPaymentsPage() {
                 .filter((b) => (b.pendingAmount === undefined ? true : b.pendingAmount > 0))
                 .map((b) => (
                   <Option key={b.id} value={b.id}>
-                    {b.billNumber} - {b.clientName} (Pending: ₹{b.pendingAmount || b.totalAmount})
+                    {b.billNumber} - {b.clientName || clients.find((c) => c.id === b.clientId)?.name || b.clientId || '-'} (Pending: {formatCurrencyINR(b.pendingAmount ?? b.totalAmount)})
                   </Option>
                 ))}
             </Select>

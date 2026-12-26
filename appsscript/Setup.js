@@ -5,7 +5,7 @@
 
 // Exact column definitions matching docs/DATABASE_DESIGN.md
 const SHEET_SCHEMAS = {
-  users: ['id', 'name', 'email', 'passwordHash', 'salt', 'createdAt', 'updatedAt'],
+  users: ['id', 'name', 'email', 'role', 'passwordHash', 'salt', 'createdAt', 'updatedAt'],
   companies: [
     'id',
     'name',

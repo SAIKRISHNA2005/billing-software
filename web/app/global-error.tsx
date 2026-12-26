@@ -25,7 +25,7 @@ export default function GlobalError({
             <Button type="primary" key="retry" onClick={() => reset()}>
               Try Again
             </Button>,
-            <Button key="home" onClick={() => { window.location.href = '/dashboard'; }}>
+            <Button key="home" href="/dashboard">
               Go to Dashboard
             </Button>,
           ]}

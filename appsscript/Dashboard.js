@@ -92,6 +92,9 @@ var DashboardModule = (function () {
     if (!includeDeleted && headerToCol.deletedAt) {
       targetColsSet[headerToCol.deletedAt] = 'deletedAt';
     }
+    if (!includeDeleted && sheetName === VENDORS_SHEET && headerToCol.active) {
+      targetColsSet[headerToCol.active] = 'active';
+    }
 
     var sortedColIndices = Object.keys(targetColsSet)
       .map(function (k) { return parseInt(k, 10); })
@@ -116,11 +119,18 @@ var DashboardModule = (function () {
     perf.cellsAvoided += numDataRows * Math.max(0, lastCol - width);
 
     var delCol = headerToCol.deletedAt || 0;
+    var activeCol = (sheetName === VENDORS_SHEET && headerToCol.active) ? headerToCol.active : 0;
     var rows = [];
     for (var r = 0; r < numDataRows; r++) {
       var rowSlice = spanVals[r];
       if (!includeDeleted && delCol && delCol >= minCol && delCol <= maxCol && rowSlice[delCol - minCol]) {
         continue;
+      }
+      if (!includeDeleted && activeCol && activeCol >= minCol && activeCol <= maxCol) {
+        var activeVal = rowSlice[activeCol - minCol];
+        if (activeVal === false || (typeof activeVal === 'string' && activeVal.trim().toLowerCase() === 'false')) {
+          continue;
+        }
       }
       var obj = {};
       for (var ci = 0; ci < sortedColIndices.length; ci++) {
@@ -313,13 +323,18 @@ var DashboardModule = (function () {
     }
 
     var totalVendorPendingPaise = 0;
+    var totalVendorCreditPaise = 0;
+    var netVendorBalancePaise = 0;
     for (var vi = 0; vi < vendors.length; vi++) {
       var vId = vendors[vi].id;
       var payableP = vendorPayablePaiseByVendor[vId] || 0;
       var paidP = vendorPaidPaiseMap[vId] || 0;
       var pendP = _subPaise(payableP, paidP);
+      netVendorBalancePaise = _addPaise(netVendorBalancePaise, pendP);
       if (pendP > 0) {
         totalVendorPendingPaise = _addPaise(totalVendorPendingPaise, pendP);
+      } else if (pendP < 0) {
+        totalVendorCreditPaise = _addPaise(totalVendorCreditPaise, pendP);
       }
     }
 
@@ -416,6 +431,8 @@ var DashboardModule = (function () {
       todaysRevenue: _toRupees(todaysRevenuePaise),
       todaysExpenses: _toRupees(todaysExpensesPaise),
       pendingVendorPayments: _toRupees(totalVendorPendingPaise),
+      vendorOverpaidCredit: _toRupees(totalVendorCreditPaise),
+      netVendorBalance: _toRupees(netVendorBalancePaise),
       currentFinancialYear: currentFY,
       companyBillingChart: chartItems,
       pendingBillsCompanyChart: pendingBillsCompanyChart,

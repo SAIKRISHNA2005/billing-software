@@ -71,7 +71,8 @@ export function EnquiryExpensesTab({ enquiryId, vehicleId }: EnquiryExpensesTabP
   }, [enquiryId]);
 
   useEffect(() => {
-    fetchExpenses();
+    const t = setTimeout(() => { void fetchExpenses(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchExpenses]);
 
   const handleOpenModal = (item?: LoadingExpenseItem) => {

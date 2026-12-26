@@ -6,26 +6,45 @@
 
 const AuthModule = {
   /**
-   * Computes SHA-256 hash of (salt + password)
+   * Computes iterated salted SHA-256 hash (v2$2000$<hex>) for password storage.
+   * Backward-compatible with legacy single-round SHA-256 hashes (auto-upgraded on login).
    */
-  hashPassword(plainPassword, salt) {
-    const digest = Utilities.computeDigest(
-      Utilities.DigestAlgorithm.SHA_256,
-      salt + plainPassword,
-      Utilities.Charset.UTF_8
-    );
-    return digest
-      .map((b) => ('0' + (b & 0xff).toString(16)).slice(-2))
-      .join('');
+  hashPassword(plainPassword, salt, iterations) {
+    const iters = iterations || 2000;
+    let current = salt + plainPassword;
+    for (let i = 0; i < iters; i++) {
+      const digest = Utilities.computeDigest(
+        Utilities.DigestAlgorithm.SHA_256,
+        current,
+        Utilities.Charset.UTF_8
+      );
+      current = digest
+        .map((b) => ('0' + (b & 0xff).toString(16)).slice(-2))
+        .join('');
+    }
+    if (iters === 1) return current;
+    return 'v2$' + iters + '$' + current;
   },
 
   /**
-   * Verifies plain password against salt and expected hash
+   * Constant-time verification against either v2$<iters>$<hex> or legacy single-round SHA-256.
    */
   verifyPassword(plainPassword, salt, expectedHash) {
     if (!plainPassword || !salt || !expectedHash) return false;
-    const computed = this.hashPassword(plainPassword, salt);
-    return computed === expectedHash;
+    const expected = String(expectedHash);
+    let computed;
+    if (expected.indexOf('v2$') === 0) {
+      const parts = expected.split('$');
+      const iters = parseInt(parts[1], 10);
+      if (parts.length !== 3 || !iters || iters < 1 || iters > 50000) return false;
+      computed = this.hashPassword(plainPassword, salt, iters);
+    } else {
+      computed = this.hashPassword(plainPassword, salt, 1);
+    }
+    if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.constantTimeEqual === 'function') {
+      return FinanceUtils.constantTimeEqual(computed, expected);
+    }
+    return computed === expected;
   },
 
   /**
@@ -85,6 +104,21 @@ const AuthModule = {
     cache.remove(attemptsKey);
     cache.remove(lockoutKey);
 
+    // 4b. Transparently migrate legacy single-round SHA-256 password hash to v2 iterated hash
+    if (String(user.passwordHash || '').indexOf('v2$') !== 0) {
+      try {
+        const upgradedSalt = Utilities.getUuid().replace(/-/g, '');
+        const upgradedHash = this.hashPassword(password, upgradedSalt);
+        SheetRepo.updateRow('users', user.id, {
+          passwordHash: upgradedHash,
+          salt: upgradedSalt,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (migErr) {
+        console.warn('[AuthModule] Password hash migration deferred:', migErr && migErr.message ? migErr.message : migErr);
+      }
+    }
+
     // 5. Generate opaque session token
     const token =
       Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
@@ -104,7 +138,10 @@ const AuthModule = {
     });
 
     // 7. Audit log with real physical location and timestamp
-    var userLocation = payload.location || payload.clientLocation || 'Chennai, Tamil Nadu, India';
+    // Strip raw GPS coordinates from stored login audit location (privacy minimization, F-26)
+    var userLocation = String(payload.location || payload.clientLocation || 'Chennai, Tamil Nadu, India')
+      .replace(/\s*\[?GPS:[^\]]*\]?/gi, '')
+      .trim() || 'Unknown location';
     var userIp = payload.ipAddress || payload.ip || '127.0.0.1';
     writeAuditLog('users', user.id, 'LOGIN', null, { email: user.email, location: userLocation, ipAddress: userIp }, user.id, userLocation, userIp);
 
@@ -186,7 +223,12 @@ const AuthModule = {
       updatedAt: new Date().toISOString(),
     });
 
-    writeAuditLog('users', user.id, 'CHANGE_PASSWORD', null, { status: 'SUCCESS' }, user.id);
+    // Invalidate all existing sessions for this user upon password change
+    if (typeof deleteAllSessionsForUser === 'function') {
+      deleteAllSessionsForUser(user.id);
+    }
+
+    writeAuditLog('users', user.id, 'CHANGE_PASSWORD', null, { status: 'SUCCESS', sessionsRevoked: true }, user.id);
 
     return {
       success: true,

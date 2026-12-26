@@ -4,7 +4,7 @@ import { getSessionToken, SESSION_COOKIE_NAME } from '@/lib/server/session';
 import { serverCache } from '@/lib/server/cache';
 
 export async function POST() {
-  const token = getSessionToken();
+  const token = await getSessionToken();
 
   if (token) {
     serverCache.invalidatePattern('user_session_' + token);

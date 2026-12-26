@@ -5,7 +5,7 @@ import { computeVehicleAlerts } from '@/lib/server/vehicleAlertsHelper';
 
 export async function GET(req: NextRequest) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json({ success: false, message: 'Unauthorized session' }, { status: 401 });
     }

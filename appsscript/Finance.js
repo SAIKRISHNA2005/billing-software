@@ -182,6 +182,132 @@ var FinanceUtils = (function () {
     return parseToPaise(value, opts);
   }
 
+  /**
+   * Constant-time string comparison to avoid timing side-channels on secrets/hashes.
+   */
+  function constantTimeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    var maxLen = Math.max(a.length, b.length);
+    var diff = a.length ^ b.length;
+    for (var i = 0; i < maxLen; i++) {
+      var ca = i < a.length ? a.charCodeAt(i) : 0;
+      var cb = i < b.length ? b.charCodeAt(i) : 0;
+      diff |= (ca ^ cb);
+    }
+    return diff === 0;
+  }
+
+  /**
+   * Authoritative integer-paise billing calculation engine (Phase 2A).
+   * Single canonical rule across Billing, Payments, Reports, and ReportingSync:
+   * - Never fabricates tax when no tax column/rate is present (taxPaise defaults to 0).
+   * - subtotalPaise = totalPaise - taxPaise (or sum of items when items are provided).
+   * - paidPaise = sum of active (non-deleted) bill_payments.
+   * - pendingPaise = outstandingPaise = max(0, totalPaise - paidPaise).
+   */
+  function computeBillTotals(params) {
+    params = params || {};
+    var hasTax = params.taxAmount !== undefined && params.taxAmount !== null && params.taxAmount !== '';
+    var taxPaise = hasTax ? parseOptionalStoredToPaise(params.taxAmount, { allowNegative: false }) : 0;
+
+    var totalPaise;
+    var subtotalPaise;
+    if (Array.isArray(params.items) && params.items.length > 0) {
+      var itemsSumPaise = 0;
+      for (var i = 0; i < params.items.length; i++) {
+        var it = params.items[i];
+        if (!it || it.deletedAt) continue;
+        itemsSumPaise = addPaise(itemsSumPaise, parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+      }
+      subtotalPaise = itemsSumPaise;
+      totalPaise = hasTax ? addPaise(subtotalPaise, taxPaise) : itemsSumPaise;
+    } else {
+      totalPaise = parseOptionalStoredToPaise(params.totalAmount, { allowNegative: false });
+      var hasSub = params.subtotal !== undefined && params.subtotal !== null && params.subtotal !== '' && Number(params.subtotal) > 0;
+      subtotalPaise = hasSub ? parseOptionalStoredToPaise(params.subtotal, { allowNegative: false }) : subPaise(totalPaise, taxPaise);
+    }
+
+    var paidPaise = 0;
+    if (Array.isArray(params.payments)) {
+      for (var p = 0; p < params.payments.length; p++) {
+        var pay = params.payments[p];
+        if (!pay || pay.deletedAt) continue;
+        paidPaise = addPaise(paidPaise, parseOptionalStoredToPaise(pay.amount, { allowNegative: false }));
+      }
+    } else if (params.paidAmount !== undefined && params.paidAmount !== null && params.paidAmount !== '') {
+      paidPaise = parseOptionalStoredToPaise(params.paidAmount, { allowNegative: false });
+    }
+
+    var pendingPaise = Math.max(0, subPaise(totalPaise, paidPaise));
+    var overpaidPaise = paidPaise > totalPaise ? subPaise(paidPaise, totalPaise) : 0;
+
+    var paymentStatus = 'UNPAID';
+    if (totalPaise > 0 && paidPaise >= totalPaise) {
+      paymentStatus = 'PAID';
+    } else if (paidPaise > 0) {
+      paymentStatus = 'PARTIAL';
+    }
+
+    return {
+      subtotalPaise: subtotalPaise,
+      taxPaise: taxPaise,
+      totalPaise: totalPaise,
+      paidPaise: paidPaise,
+      pendingPaise: pendingPaise,
+      outstandingPaise: pendingPaise,
+      overpaidPaise: overpaidPaise,
+      subtotal: paiseToRupeesNumber(subtotalPaise),
+      taxAmount: paiseToRupeesNumber(taxPaise),
+      totalAmount: paiseToRupeesNumber(totalPaise),
+      paidAmount: paiseToRupeesNumber(paidPaise),
+      pendingAmount: paiseToRupeesNumber(pendingPaise),
+      outstandingAmount: paiseToRupeesNumber(pendingPaise),
+      overpaidAmount: paiseToRupeesNumber(overpaidPaise),
+      paymentStatus: paymentStatus,
+    };
+  }
+
+  /**
+   * Validates persisted bill invariants against authoritative calculation.
+   * Returns { valid: boolean, mismatches: Array<{ field, expected, actual }> }.
+   */
+  function validateBillInvariants(bill, items, payments) {
+    var mismatches = [];
+    if (!bill) {
+      return { valid: false, mismatches: [{ field: 'bill', expected: 'present', actual: 'missing' }] };
+    }
+    var auth = computeBillTotals({
+      totalAmount: bill.totalAmount,
+      taxAmount: bill.taxAmount,
+      subtotal: bill.subtotal,
+      items: items,
+      payments: payments,
+      paidAmount: Array.isArray(payments) ? undefined : bill.paidAmount,
+    });
+
+    var storedTotalP = parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false });
+    if (Array.isArray(items) && items.length > 0 && storedTotalP !== auth.totalPaise) {
+      mismatches.push({ field: 'totalAmount', expected: auth.totalAmount, actual: paiseToRupeesNumber(storedTotalP) });
+    }
+    var storedPaidP = parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false });
+    if (Array.isArray(payments) && storedPaidP !== auth.paidPaise) {
+      mismatches.push({ field: 'paidAmount', expected: auth.paidAmount, actual: paiseToRupeesNumber(storedPaidP) });
+    }
+    if (bill.pendingAmount !== undefined && bill.pendingAmount !== '') {
+      var storedPendP = parseOptionalStoredToPaise(bill.pendingAmount, { allowNegative: false });
+      if (storedPendP !== auth.pendingPaise) {
+        mismatches.push({ field: 'pendingAmount', expected: auth.pendingAmount, actual: paiseToRupeesNumber(storedPendP) });
+      }
+    }
+    if (bill.outstandingAmount !== undefined && bill.outstandingAmount !== '') {
+      var storedOutP = parseOptionalStoredToPaise(bill.outstandingAmount, { allowNegative: false });
+      if (storedOutP !== auth.outstandingPaise) {
+        mismatches.push({ field: 'outstandingAmount', expected: auth.outstandingAmount, actual: paiseToRupeesNumber(storedOutP) });
+      }
+    }
+    return { valid: mismatches.length === 0, expected: auth, mismatches: mismatches };
+  }
+
   return {
     MAX_SAFE_PAISE: MAX_SAFE_PAISE,
     MAX_WHOLE_RUPEES: MAX_WHOLE_RUPEES,
@@ -193,6 +319,9 @@ var FinanceUtils = (function () {
     sumPaise: sumPaise,
     paiseToDecimalString: paiseToDecimalString,
     paiseToRupeesNumber: paiseToRupeesNumber,
+    constantTimeEqual: constantTimeEqual,
+    computeBillTotals: computeBillTotals,
+    validateBillInvariants: validateBillInvariants,
   };
 })();
 

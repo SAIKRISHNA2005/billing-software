@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Table, Card, Input, Select, Tag, Modal, Typography, Space, Button, Descriptions } from 'antd';
+import { Table, Card, Input, Select, Tag, Modal, Typography, Space, Button, Descriptions, Result, Alert } from 'antd';
 import {
   AuditOutlined,
   SearchOutlined,
@@ -25,9 +25,13 @@ export default function AuditLogPage() {
   const [search, setSearch] = useState('');
   const [entityFilter, setEntityFilter] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<any>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchAuditLogs = async (page = 1, searchVal = search, entityVal = entityFilter) => {
     setLoading(true);
+    setAccessDenied(false);
+    setLoadError(null);
     try {
       const res = await axios.get('/api/settings/audit', {
         params: {
@@ -46,16 +50,28 @@ export default function AuditLogPage() {
           pageSize: result.limit || 20,
           total: result.total || 0,
         });
+      } else {
+        setData([]);
+        setLoadError(res.data?.message || 'Unable to load audit logs.');
       }
-    } catch (err) {
-      console.error('Failed to load audit logs:', err);
+    } catch (err: unknown) {
+      setData([]);
+      if (axios.isAxiosError(err) && err.response?.status === 403) {
+        setAccessDenied(true);
+      } else if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setLoadError('Authentication required. Please sign in again.');
+      } else {
+        const msg = axios.isAxiosError(err) ? err.response?.data?.message : undefined;
+        setLoadError(typeof msg === 'string' && msg.trim() ? msg.trim() : 'Failed to load audit logs. Please retry.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAuditLogs(1);
+    const t = setTimeout(() => { void fetchAuditLogs(1); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -242,43 +258,69 @@ export default function AuditLogPage() {
       </div>
 
       <Card style={{ borderRadius: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-        <Space style={{ marginBottom: 16 }} wrap>
-          <Input
-            placeholder="Search action, location, user ID..."
-            prefix={<SearchOutlined />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onPressEnter={() => fetchAuditLogs(1, search, entityFilter)}
-            style={{ width: 280 }}
-            allowClear
-          />
-          <Select
-            placeholder="Filter by Entity"
-            value={entityFilter || undefined}
-            onChange={(val) => {
-              setEntityFilter(val || '');
-              fetchAuditLogs(1, search, val || '');
-            }}
-            style={{ width: 180 }}
-            allowClear
-          >
-            <Select.Option value="users">Users &amp; Logins</Select.Option>
-            <Select.Option value="enquiries">Enquiries</Select.Option>
-            <Select.Option value="bills">Bills</Select.Option>
-            <Select.Option value="settings">Settings</Select.Option>
-            <Select.Option value="master">Master Data</Select.Option>
-          </Select>
-        </Space>
+        {accessDenied ? (
+          <div data-testid="audit-access-denied">
+            <Result
+              status="403"
+              title="Access Denied"
+              subTitle="Administrator privileges are required to view system audit and security logs."
+            />
+          </div>
+        ) : loadError ? (
+          <div data-testid="audit-load-error">
+            <Alert
+              type="error"
+              showIcon
+              message="Unable to load audit logs"
+              description={loadError}
+              action={
+                <Button size="small" icon={<ReloadOutlined />} onClick={() => fetchAuditLogs(1)}>
+                  Retry
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            <Space style={{ marginBottom: 16 }} wrap>
+              <Input
+                placeholder="Search action, location, user ID..."
+                prefix={<SearchOutlined />}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onPressEnter={() => fetchAuditLogs(1, search, entityFilter)}
+                style={{ width: 280 }}
+                allowClear
+              />
+              <Select
+                placeholder="Filter by Entity"
+                value={entityFilter || undefined}
+                onChange={(val) => {
+                  setEntityFilter(val || '');
+                  fetchAuditLogs(1, search, val || '');
+                }}
+                style={{ width: 180 }}
+                allowClear
+              >
+                <Select.Option value="users">Users &amp; Logins</Select.Option>
+                <Select.Option value="enquiries">Enquiries</Select.Option>
+                <Select.Option value="bills">Bills</Select.Option>
+                <Select.Option value="settings">Settings</Select.Option>
+                <Select.Option value="master">Master Data</Select.Option>
+              </Select>
+            </Space>
 
-        <Table
-          columns={columns}
-          dataSource={data}
-          rowKey={(r) => r.id || r.timestamp + Math.random()}
-          loading={loading}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ x: 1050 }}
-        />
+            <Table
+              columns={columns}
+              dataSource={data}
+              rowKey={(r) => r.id || r.timestamp + Math.random()}
+              loading={loading}
+              pagination={pagination}
+              onChange={handleTableChange}
+              scroll={{ x: 1050 }}
+            />
+          </>
+        )}
       </Card>
 
       <Modal

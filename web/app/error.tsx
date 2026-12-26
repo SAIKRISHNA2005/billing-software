@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button, Result } from 'antd';
 
 export default function RootError({
@@ -10,6 +11,8 @@ export default function RootError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
+
   useEffect(() => {
     console.error('[RootError]', error);
   }, [error]);
@@ -24,7 +27,7 @@ export default function RootError({
           <Button type="primary" key="retry" onClick={() => reset()}>
             Try Again
           </Button>,
-          <Button key="home" onClick={() => { window.location.href = '/dashboard'; }}>
+          <Button key="home" onClick={() => router.push('/dashboard')}>
             Back to Dashboard
           </Button>,
         ]}

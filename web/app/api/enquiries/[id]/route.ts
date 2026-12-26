@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
+import { UpdateEnquirySchema, validateBody, parseJsonObject } from '@/lib/server/validation';
 
 interface RouteContext {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 export async function GET(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { id } = params;
+    const { id } = await params;
     const result = (await callAppsScript('enquiry.get', { id }, sessionToken)) as any;
     if (result.success && result.data) {
       const { extractContainersFromEnquiry, cleanEnquiryComments } = await import('@/lib/utils/enquiryContainers');
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 
 export async function PUT(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -43,8 +44,17 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { id } = params;
-    const body = await req.json();
+    const { id } = await params;
+    const __parsed___raw_body = await parseJsonObject(req);
+    if (!__parsed___raw_body.ok) {
+      return NextResponse.json(__parsed___raw_body.body, { status: __parsed___raw_body.status });
+    }
+    const __raw_body = __parsed___raw_body.data;
+    const __val_body = validateBody(__raw_body, UpdateEnquirySchema);
+    if (!__val_body.ok) {
+      return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
+    }
+    const body = __val_body.data as any;
     const patch = body.patch || body;
 
     if (patch.containers && Array.isArray(patch.containers)) {
@@ -73,7 +83,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
 
 export async function DELETE(req: NextRequest, { params }: RouteContext) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -81,7 +91,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const { id } = params;
+    const { id } = await params;
     const expectedUpdatedAt = new URL(req.url).searchParams.get('expectedUpdatedAt') || undefined;
     const result = await callAppsScript(
       'enquiry.delete',

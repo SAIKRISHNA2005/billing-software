@@ -132,7 +132,13 @@ export function useVehicleWorkStatus(
   );
 
   useEffect(() => {
-    setStatus(computeVehicleStatus(vehicleNumber, initialFallback));
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setStatus(computeVehicleStatus(vehicleNumber, initialFallback));
+    });
+    return () => {
+      active = false;
+    };
   }, [vehicleNumber, initialFallback]);
 
   useEffect(() => {

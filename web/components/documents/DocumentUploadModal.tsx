@@ -100,10 +100,18 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 
   React.useEffect(() => {
     if (!open) return;
-    setDriverName(defaultDriverName || '');
-    if (!draftKey || !userId) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setDriverName(defaultDriverName || '');
+    });
+    if (!draftKey || !userId) {
+      return () => {
+        active = false;
+      };
+    }
 
     listDraftFiles(draftKey, userId).then((res) => {
+      if (!active) return;
       if (!res.ok) {
         setStorageWarning(res.message || 'Local file recovery storage is unavailable.');
         return;
@@ -111,6 +119,9 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       const uncompleted = (res.data || []).filter((f) => f.status !== 'uploaded');
       setRecoverableFiles(uncompleted);
     });
+    return () => {
+      active = false;
+    };
   }, [open, defaultDriverName, draftKey, userId]);
 
   const handleRestoreRecoverableFiles = () => {

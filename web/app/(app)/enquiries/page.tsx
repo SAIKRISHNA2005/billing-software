@@ -225,15 +225,20 @@ export default function EnquiriesListPage() {
   });
 
   useEffect(() => {
-    if (enquiriesQuery.isError) {
-      const err: any = enquiriesQuery.error;
-      const code = err?.response?.data?.errors?.[0]?.code;
-      if (code === 'INVALID_CURSOR') {
-        message.warning('Pagination cursor expired or invalid. Returned to first page.');
-        setCursorStack([null]);
-        setPageIndex(0);
-      }
-    }
+    if (!enquiriesQuery.isError) return;
+    const err: any = enquiriesQuery.error;
+    const code = err?.response?.data?.errors?.[0]?.code;
+    if (code !== 'INVALID_CURSOR') return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      message.warning('Pagination cursor expired or invalid. Returned to first page.');
+      setCursorStack([null]);
+      setPageIndex(0);
+    });
+    return () => {
+      active = false;
+    };
   }, [enquiriesQuery.isError, enquiriesQuery.error]);
 
   const data = enquiriesQuery.data?.items || [];

@@ -97,9 +97,13 @@ export function useAutoSaveDraft({
   // Network online / offline awareness (auto-flush dirty changes on reconnect)
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    let active = true;
     if (!navigator.onLine) {
-      setStatus('offline');
-      setStatusMessage('Connection lost. Your draft is safe on this device.');
+      queueMicrotask(() => {
+        if (!active) return;
+        setStatus('offline');
+        setStatusMessage('Connection lost. Your draft is safe on this device.');
+      });
     }
     const handleOffline = () => {
       setStatus('offline');
@@ -116,6 +120,7 @@ export function useAutoSaveDraft({
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
     return () => {
+      active = false;
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
@@ -344,10 +349,19 @@ export function useAutoSaveDraft({
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') flushIfPending();
     };
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyRef.current || hasPendingTimerRef.current || submittingRef.current) {
+        flushIfPending();
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
     window.addEventListener('pagehide', flushIfPending);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('pagehide', flushIfPending);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleVisibility);
       flushIfPending();
     };

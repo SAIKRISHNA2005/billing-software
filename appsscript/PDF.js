@@ -228,7 +228,8 @@ const PDFModule = (function () {
     }
 
     const pdfFile = pdfFolder.createFile(blob);
-    pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    // Keep generated invoices private (binary returned via pdfBase64 to authenticated server proxy)
+    pdfFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
 
     const pdfUrl = pdfFile.getUrl();
     const pdfBase64 = Utilities.base64Encode(blob.getBytes());

@@ -354,7 +354,7 @@ var TrashbinModule = (function () {
         var c = CacheService.getScriptCache();
         c.remove('TMS_DASHBOARD_SUMMARY');
         c.remove('TRASHBIN_HISTORICAL_SYNCED');
-      } catch (ce) {}
+      } catch (ce) { console.warn('[Trashbin] Cache invalidation failed after historical sync:', ce && ce.message ? ce.message : ce); }
     } catch (e) {
       Logger.log('TrashbinModule.recordDeletion error: ' + e.message);
     }
@@ -743,7 +743,7 @@ var TrashbinModule = (function () {
         ['trashbin', 'trash', 'expense-trashbin', 'expenses-trashbin', 'deleted_records', 'deleted_items'].forEach(function (leg) {
           try {
             SheetRepo.hardDeleteRow(leg, recordId);
-          } catch (e) {}
+          } catch (e) { console.warn('[Trashbin] Legacy row cleanup skipped for "' + leg + '"/' + recordId + ':', e && e.message ? e.message : e); }
         });
       }
       SpreadsheetApp.flush();
@@ -751,7 +751,7 @@ var TrashbinModule = (function () {
         var c = CacheService.getScriptCache();
         c.remove('TMS_DASHBOARD_SUMMARY');
         c.remove('TRASHBIN_HISTORICAL_SYNCED');
-      } catch (ce) {}
+      } catch (ce) { console.warn('[Trashbin] Cache invalidation failed after purge:', ce && ce.message ? ce.message : ce); }
     }
 
     // 1. Vehicle
@@ -1072,7 +1072,7 @@ var TrashbinModule = (function () {
 
     var details = trashRow;
     if (trashRow.detailsJson) {
-      try { details = JSON.parse(trashRow.detailsJson); } catch (e) {}
+      try { details = JSON.parse(trashRow.detailsJson); } catch (e) { console.warn('[Trashbin] Invalid detailsJson on restore:', e && e.message ? e.message : e); }
     }
 
     // Dependency validation before permanent purge
@@ -1120,7 +1120,7 @@ var TrashbinModule = (function () {
     }
 
     SheetRepo.hardDeleteRow(mapping.trash, id);
-    try { SheetRepo.hardDeleteRow(mapping.active, id); } catch (e) {}
+    try { SheetRepo.hardDeleteRow(mapping.active, id); } catch (e) { console.warn('[Trashbin] Active row cleanup skipped on purge for ' + id + ':', e && e.message ? e.message : e); }
     SpreadsheetApp.flush();
 
     writeAuditLog(mapping.active, id, 'PERMANENT_PURGE', details, null, session.userId);

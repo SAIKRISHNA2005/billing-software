@@ -171,15 +171,16 @@ const MasterDataModule = {
       }
     } else {
       // Companies, Clients, Vendors require unique name
+      const entityLabel = ({ companies: 'Company', clients: 'Client', vendors: 'Vendor', drivers: 'Driver', vehicles: 'Vehicle', containers: 'Container' }[entity] || entity.slice(0, -1));
       if (!data.name || !String(data.name).trim()) {
-        throw new Error(entity.slice(0, -1) + ' name is required.');
+        throw new Error(entityLabel + ' name is required.');
       }
       data.name = String(data.name).trim();
 
       const dup = allRows.find((r) => this._norm(r.name) === this._norm(data.name));
       if (dup) {
         throw new Error(
-          'A ' + entity.slice(0, -1) + ' with name "' + data.name + '" already exists.'
+          'A ' + entityLabel + ' with name "' + data.name + '" already exists.'
         );
       }
     }
@@ -261,7 +262,7 @@ const MasterDataModule = {
       );
       if (dup) {
         throw new Error(
-          'Another ' + entity.slice(0, -1) + ' with name "' + patch.name + '" already exists.'
+          'Another ' + ({ companies: 'Company', clients: 'Client', vendors: 'Vendor', drivers: 'Driver', vehicles: 'Vehicle', containers: 'Container' }[entity] || entity.slice(0, -1)) + ' with name "' + patch.name + '" already exists.'
         );
       }
     }
@@ -319,7 +320,7 @@ const MasterDataModule = {
 
     return {
       success: true,
-      message: entity.slice(0, -1) + ' deactivated successfully.',
+      message: ({ companies: 'Company', clients: 'Client', vendors: 'Vendor', drivers: 'Driver', vehicles: 'Vehicle', containers: 'Container' }[entity] || entity.slice(0, -1)) + ' deactivated successfully.',
       record: updated,
     };
   },

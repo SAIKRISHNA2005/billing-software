@@ -247,7 +247,7 @@ function seedRealEdgeCaseData(payload) {
   masterSheets.forEach(function (sheetName) {
     try {
       SheetRepo.clearSheetData(sheetName);
-    } catch (e) {}
+    } catch (e) { console.warn('[Seed] Failed to clear sheet "' + sheetName + '":', e && e.message ? e.message : e); }
   });
 
   // 2a. Companies
@@ -468,7 +468,7 @@ function seedRealEdgeCaseData(payload) {
       { sequenceKey: 'invoice_2026', financialYear: '2026', currentValue: 11, updatedAt: nowIso }
     ];
     seqs.forEach(function (s) { SheetRepo.insertRow('number_sequences', s); });
-  } catch (e) {}
+  } catch (e) { console.warn('[Seed] Failed to initialize number_sequences:', e && e.message ? e.message : e); }
 
   // 4. Seed 11 Real Edge-Case Enquiries & Movements
   const enquiriesData = [

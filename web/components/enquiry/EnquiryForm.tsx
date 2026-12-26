@@ -411,6 +411,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Format initial values into form
   useEffect(() => {
+    let active = true;
     if (initialValues) {
       const formatted: Record<string, any> = { ...initialValues };
 
@@ -487,11 +488,13 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       }
 
       // Multiple containers restore using robust extractor
+      let nextContainersCount = 1;
+      let nextExtraContainers: ContainerDetail[] = [];
       const extractedAllContainers = extractContainersFromEnquiry(initialValues);
       if (extractedAllContainers.length > 1) {
-        setExtraContainers(extractedAllContainers.slice(1));
+        nextExtraContainers = extractedAllContainers.slice(1);
         formatted.noOfContainers = extractedAllContainers.length;
-        setContainersCount(extractedAllContainers.length);
+        nextContainersCount = extractedAllContainers.length;
         // Ensure primary fields reflect container 1 if present
         if (!formatted.containerNumber && extractedAllContainers[0].containerNumber) {
           formatted.containerNumber = extractedAllContainers[0].containerNumber;
@@ -503,12 +506,12 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
           formatted.sealNumber = extractedAllContainers[0].sealNumber;
         }
       } else if (Array.isArray(initialValues.containers) && initialValues.containers.length > 1) {
-        setExtraContainers(initialValues.containers.slice(1));
+        nextExtraContainers = initialValues.containers.slice(1);
         formatted.noOfContainers = initialValues.containers.length;
-        setContainersCount(initialValues.containers.length);
+        nextContainersCount = initialValues.containers.length;
       } else if (formatted.noOfContainers && Number(formatted.noOfContainers) > 1) {
         const count = parseInt(String(formatted.noOfContainers), 10) || 1;
-        setContainersCount(count);
+        nextContainersCount = count;
         const extras: ContainerDetail[] = [];
         for (let i = 1; i < count; i++) {
           extras.push({
@@ -519,10 +522,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
             driverPhone: '',
           });
         }
-        setExtraContainers(extras);
+        nextExtraContainers = extras;
       } else {
-        setContainersCount(1);
-        setExtraContainers([]);
+        // defaults already 1 / []
       }
 
       // Custom charges restore
@@ -533,16 +535,21 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         try {
           const parsed = JSON.parse(initialValues.customCharges);
           if (Array.isArray(parsed)) restoredCustom = parsed;
-        } catch {}
+        } catch (parseErr) {
+        console.warn('[EnquiryForm] Invalid initial customCharges JSON:', parseErr);
       }
-      if (restoredCustom.length > 0) {
-        setCustomCharges(restoredCustom);
-        formatted.numCustomCharges = restoredCustom.length;
-      } else {
-        formatted.numCustomCharges = 0;
       }
+      formatted.numCustomCharges = restoredCustom.length;
 
       form.setFieldsValue(formatted);
+      queueMicrotask(() => {
+        if (!active) return;
+        setContainersCount(nextContainersCount);
+        setExtraContainers(nextExtraContainers);
+        if (restoredCustom.length > 0) {
+          setCustomCharges(restoredCustom);
+        }
+      });
     } else {
       // Default new enquiry
       const currentYear = new Date().getFullYear();
@@ -574,7 +581,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       // Preview live sequential invoice number from server
       apiClient.get<any>('/enquiries/next-number')
         .then((res) => {
-          if (res.data?.success && res.data.data?.nextInvoiceNumber) {
+          if (active && res.data?.success && res.data.data?.nextInvoiceNumber) {
             form.setFieldsValue({
               invoiceNumber: res.data.data.nextInvoiceNumber,
             });
@@ -584,6 +591,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
           // Keep default INV-YYYY-001
         });
     }
+    return () => {
+      active = false;
+    };
   }, [initialValues, form]);
 
   // Warn on window reload if dirty
@@ -1736,13 +1746,21 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
             </Col>
 
             <Col xs={24} sm={12} md={8}>
-              <Form.Item name="advanceAmount" label="Advance Cash (INR)">
+              <Form.Item
+                name="advanceAmount"
+                label="Advance Cash (INR)"
+                tooltip="Shared field (Option B): included in Vendor Trip Payable (Rule D7) and pre-filled as 'Less: Advance Amount Paid' on auto-draft Customer Bills. Review bill line items before saving."
+              >
                 <InputNumber style={{ width: '100%' }} min={0} precision={2} prefix="₹" />
               </Form.Item>
             </Col>
 
             <Col xs={24} sm={12} md={8}>
-              <Form.Item name="extraAdvance" label="Extra Advance (INR)">
+              <Form.Item
+                name="extraAdvance"
+                label="Extra Advance (INR)"
+                tooltip="Shared field (Option B): included in Vendor Trip Payable (Rule D7) and pre-filled as 'Less: Extra Advance Paid' on auto-draft Customer Bills. Review bill line items before saving."
+              >
                 <InputNumber style={{ width: '100%' }} min={0} precision={2} prefix="₹" />
               </Form.Item>
             </Col>
@@ -2270,8 +2288,8 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
               >
                 <Descriptions column={{ xs: 1, sm: 2, md: 4 }} size="small">
                   <Descriptions.Item label="Freight">{formatCurrencyINR(freightAmount)}</Descriptions.Item>
-                  <Descriptions.Item label="Advance">{formatCurrencyINR(advanceAmount)}</Descriptions.Item>
-                  <Descriptions.Item label="Extra Advance">{formatCurrencyINR(extraAdvance)}</Descriptions.Item>
+                  <Descriptions.Item label="Advance (Vendor / Bill Draft)">{formatCurrencyINR(advanceAmount)}</Descriptions.Item>
+                  <Descriptions.Item label="Extra Advance (Vendor / Bill Draft)">{formatCurrencyINR(extraAdvance)}</Descriptions.Item>
                   <Descriptions.Item label="Diesel">{formatCurrencyINR(dieselAmount)}</Descriptions.Item>
                   <Descriptions.Item label={`Halting (${haltingDays}d)`}>
                     {formatCurrencyINR(haltingAmount)}

@@ -23,23 +23,30 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('tms_theme_mode');
-      if (stored === 'dark' || stored === 'light') {
-        setThemeModeState(stored);
-        document.documentElement.setAttribute('data-theme', stored);
-        document.body.setAttribute('data-theme', stored);
-      } else {
-        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        const initial = prefersDark ? 'dark' : 'light';
-        setThemeModeState(initial);
-        document.documentElement.setAttribute('data-theme', initial);
-        document.body.setAttribute('data-theme', initial);
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const stored = localStorage.getItem('tms_theme_mode');
+        if (stored === 'dark' || stored === 'light') {
+          setThemeModeState(stored);
+          document.documentElement.setAttribute('data-theme', stored);
+          document.body.setAttribute('data-theme', stored);
+        } else {
+          const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const initial = prefersDark ? 'dark' : 'light';
+          setThemeModeState(initial);
+          document.documentElement.setAttribute('data-theme', initial);
+          document.body.setAttribute('data-theme', initial);
+        }
+      } catch {
+        // fallback
       }
-    } catch {
-      // fallback
-    }
-    setMounted(true);
+      setMounted(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {

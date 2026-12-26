@@ -29,7 +29,8 @@ export default function AgeingAnalysisPage() {
   };
 
   useEffect(() => {
-    fetchAgeingReport();
+    const t = setTimeout(() => { void fetchAgeingReport(); }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   if (loading || !report) {
@@ -55,7 +56,7 @@ export default function AgeingAnalysisPage() {
       dataIndex: 'billsCount',
       key: 'billsCount',
       align: 'center' as const,
-      render: (cnt: number) => <Tag color="default">{cnt} Bills</Tag>,
+      render: (cnt: number) => <Tag color="default">{cnt} {cnt === 1 ? 'Bill' : 'Bills'}</Tag>,
     },
     {
       title: '0 - 30 Days (Current)',
@@ -163,7 +164,7 @@ export default function AgeingAnalysisPage() {
           summary={() => (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ backgroundColor: '#E5E9E8', fontWeight: 'bold' }}>
-                <Table.Summary.Cell index={0}>Grand Total ({summary.totalOverdueBills} Bills)</Table.Summary.Cell>
+                <Table.Summary.Cell index={0}>Grand Total ({summary.totalOverdueBills} {summary.totalOverdueBills === 1 ? 'Bill' : 'Bills'})</Table.Summary.Cell>
                 <Table.Summary.Cell index={1} align="center">{summary.totalOverdueBills}</Table.Summary.Cell>
                 <Table.Summary.Cell index={2} align="right">{formatCurrencyINR(summary.bucket_0_30)}</Table.Summary.Cell>
                 <Table.Summary.Cell index={3} align="right">{formatCurrencyINR(summary.bucket_31_60)}</Table.Summary.Cell>

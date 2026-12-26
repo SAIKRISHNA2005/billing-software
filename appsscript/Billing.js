@@ -185,7 +185,7 @@ var BillingModule = (function () {
     var snapshots = {};
     try { snapshots = JSON.parse(entry.enquirySnapshotsJson || '{}'); } catch (e) { console.warn('[BillingModule] Invalid enquirySnapshotsJson in journal:', e && e.message ? e.message : e); }
     var enquiryIds = [];
-    try { enquiryIds = JSON.parse(entry.enquiryIdsJson || '[]'); } catch (e) {}
+    try { enquiryIds = JSON.parse(entry.enquiryIdsJson || '[]'); } catch (e) { console.warn('[BillingModule] Invalid enquiryIdsJson in journal:', e && e.message ? e.message : e); }
 
     // 1. Selectively revert ONLY enquiries demonstrably owned by this billId and untouched by others
     for (var i = 0; i < enquiryIds.length; i++) {
@@ -359,7 +359,7 @@ var BillingModule = (function () {
         if (Array.isArray(e.customCharges)) {
           customList = e.customCharges;
         } else if (typeof e.customCharges === 'string' && e.customCharges.trim().indexOf('[') === 0) {
-          try { customList = JSON.parse(e.customCharges); } catch (err) {}
+          try { customList = JSON.parse(e.customCharges); } catch (err) { console.warn('[BillingModule] Invalid customCharges JSON on enquiry ' + e.id + ':', err && err.message ? err.message : err); }
         }
         if (Array.isArray(customList)) {
           customList.forEach(function (cc) {
@@ -402,7 +402,7 @@ var BillingModule = (function () {
 
     var enquirySnapshots = {};
     if (existingJournal && existingJournal.enquirySnapshotsJson) {
-      try { enquirySnapshots = JSON.parse(existingJournal.enquirySnapshotsJson); } catch (e) {}
+      try { enquirySnapshots = JSON.parse(existingJournal.enquirySnapshotsJson); } catch (e) { console.warn('[BillingModule] Invalid enquirySnapshotsJson in existing journal:', e && e.message ? e.message : e); }
     } else {
       targetEnquiries.forEach(function (e) {
         enquirySnapshots[e.id] = {
@@ -687,7 +687,7 @@ var BillingModule = (function () {
       if (bill.status === 'PROCESSED') throw new Error('Bill is already processed with number ' + bill.billNumber);
 
       var items = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET).filter(function (it) {
-        return it.billId === payload.id;
+        return it.billId === payload.id && !it.deletedAt;
       });
 
       if (!items || items.length === 0) {
@@ -770,13 +770,26 @@ var BillingModule = (function () {
         SheetRepoModule.ensureSchemaColumns(BILLS_SHEET);
       }
 
+      var procPayments = (SheetRepoModule.getAllRows('bill_payments') || []).filter(function (p) {
+        return String(p.billId) === String(bill.id) && !p.deletedAt;
+      });
+      var procTotals = FinanceUtils.computeBillTotals({
+        items: items,
+        payments: procPayments,
+        totalAmount: totalAmount,
+      });
+
       var updatedFields = {
         billNumber: billNumber,
         billSeq: nextSeq,
         financialYear: fy,
         status: 'PROCESSED',
         billingDate: billingDate,
-        totalAmount: totalAmount,
+        totalAmount: procTotals.totalAmount,
+        paidAmount: procTotals.paidAmount,
+        pendingAmount: procTotals.pendingAmount,
+        outstandingAmount: procTotals.outstandingAmount,
+        paymentStatus: procTotals.paymentStatus,
         remarks: payload.remarks !== undefined ? payload.remarks : bill.remarks,
         companySnapshotJson: snapshotJson,
         processedAt: now,
@@ -973,12 +986,15 @@ var BillingModule = (function () {
         paymentStatus = 'PARTIAL';
       }
 
-      bill.paidAmount = FinanceUtils.paiseToRupeesNumber(totalPaidPaise);
-      bill.pendingAmount = FinanceUtils.paiseToRupeesNumber(pendingPaise);
-      if (Object.prototype.hasOwnProperty.call(bill, 'outstandingAmount')) {
-        bill.outstandingAmount = bill.pendingAmount;
-      }
-      bill.paymentStatus = paymentStatus;
+      var upTotals = FinanceUtils.computeBillTotals({
+        totalAmount: FinanceUtils.paiseToRupeesNumber(newTotalPaise),
+        payments: billPayments,
+      });
+
+      bill.paidAmount = upTotals.paidAmount;
+      bill.pendingAmount = upTotals.pendingAmount;
+      bill.outstandingAmount = upTotals.outstandingAmount;
+      bill.paymentStatus = upTotals.paymentStatus;
       if (payload.remarks !== undefined) bill.remarks = payload.remarks;
       bill.billingDate = newDate;
       bill.updatedAt = now;
@@ -1158,7 +1174,18 @@ var BillingModule = (function () {
     if (!bill) throw new Error('Bill not found: ' + id);
 
     var items = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET).filter(function (it) {
-      return it.billId === id;
+      return it.billId === id && !it.deletedAt;
+    });
+
+    var billPayments = (SheetRepoModule.getAllRows('bill_payments') || []).filter(function (p) {
+      return String(p.billId) === String(id) && !p.deletedAt;
+    });
+    var authTotals = FinanceUtils.computeBillTotals({
+      totalAmount: bill.totalAmount,
+      taxAmount: bill.taxAmount,
+      subtotal: bill.subtotal,
+      payments: billPayments.length > 0 ? billPayments : undefined,
+      paidAmount: billPayments.length > 0 ? undefined : bill.paidAmount,
     });
 
     var enquiries = SheetRepoModule.getAllRows(ENQUIRIES_SHEET).filter(function (e) {
@@ -1182,20 +1209,13 @@ var BillingModule = (function () {
       companyName: companyName,
       clientId: bill.clientId || '',
       clientName: clientName,
-      totalAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false })),
-      paidAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false })),
-      pendingAmount: bill.pendingAmount !== undefined && bill.pendingAmount !== ''
-        ? FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(bill.pendingAmount, { allowNegative: false }))
-        : FinanceUtils.paiseToRupeesNumber(Math.max(0, FinanceUtils.subPaise(
-            FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }),
-            FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false })
-          ))),
-      paymentStatus: bill.paymentStatus || (
-        FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false }) >= FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }) &&
-        FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false }) > 0
-          ? 'PAID'
-          : (FinanceUtils.parseOptionalStoredToPaise(bill.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
-      ),
+      subtotal: authTotals.subtotal,
+      taxAmount: authTotals.taxAmount,
+      totalAmount: authTotals.totalAmount,
+      paidAmount: authTotals.paidAmount,
+      pendingAmount: authTotals.pendingAmount,
+      outstandingAmount: authTotals.outstandingAmount,
+      paymentStatus: authTotals.paymentStatus,
       remarks: bill.remarks || '',
       companySnapshotJson: bill.companySnapshotJson || '',
       processedAt: bill.processedAt || '',
@@ -1285,7 +1305,18 @@ var BillingModule = (function () {
     var startIndex = (page - 1) * limit;
     var paginated = bills.slice(startIndex, startIndex + limit);
 
+    var allPaymentsForList = SheetRepoModule.getAllRows('bill_payments') || [];
     var items = paginated.map(function (b) {
+      var bPays = allPaymentsForList.filter(function (p) {
+        return String(p.billId) === String(b.id) && !p.deletedAt;
+      });
+      var ct = FinanceUtils.computeBillTotals({
+        totalAmount: b.totalAmount,
+        taxAmount: b.taxAmount,
+        subtotal: b.subtotal,
+        payments: bPays.length > 0 ? bPays : undefined,
+        paidAmount: bPays.length > 0 ? undefined : b.paidAmount,
+      });
       return {
         id: b.id,
         billNumber: b.billNumber || 'DRAFT',
@@ -1297,20 +1328,13 @@ var BillingModule = (function () {
         companyName: companyMap[b.companyId] || b.companyId || '',
         clientId: b.clientId || '',
         clientName: clientMap[b.clientId] || b.clientId || '',
-        totalAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false })),
-        paidAmount: FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false })),
-        pendingAmount: b.pendingAmount !== undefined && b.pendingAmount !== ''
-          ? FinanceUtils.paiseToRupeesNumber(FinanceUtils.parseOptionalStoredToPaise(b.pendingAmount, { allowNegative: false }))
-          : FinanceUtils.paiseToRupeesNumber(Math.max(0, FinanceUtils.subPaise(
-              FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }),
-              FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false })
-            ))),
-        paymentStatus: b.paymentStatus || (
-          FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false }) >= FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }) &&
-          FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false }) > 0
-            ? 'PAID'
-            : (FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false }) > 0 ? 'PARTIAL' : 'UNPAID')
-        ),
+        subtotal: ct.subtotal,
+        taxAmount: ct.taxAmount,
+        totalAmount: ct.totalAmount,
+        paidAmount: ct.paidAmount,
+        pendingAmount: ct.pendingAmount,
+        outstandingAmount: ct.outstandingAmount,
+        paymentStatus: ct.paymentStatus,
         remarks: b.remarks || '',
         companySnapshotJson: b.companySnapshotJson || '',
         processedAt: b.processedAt || '',

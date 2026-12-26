@@ -78,7 +78,8 @@ export const AsyncMasterSelect: React.FC<AsyncMasterSelectProps> = ({
   );
 
   useEffect(() => {
-    fetchOptions();
+    const t = setTimeout(() => { void fetchOptions(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchOptions]);
 
   const handleSearch = (val: string) => {

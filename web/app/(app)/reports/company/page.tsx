@@ -47,8 +47,11 @@ export default function CompanyReportPage() {
   };
 
   useEffect(() => {
-    fetchMasters();
-    fetchCompanyReport();
+    const t = setTimeout(() => {
+      void fetchMasters();
+      void fetchCompanyReport();
+    }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

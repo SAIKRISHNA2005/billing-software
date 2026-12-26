@@ -241,20 +241,23 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
   const handleFormSubmit = async () => {
     try {
       const values = await form.validateFields();
+      const idemKey = await draft.beginSubmission();
+      if (!idemKey) return;
       if (editingRecord) {
         const expectedUpdatedAt = (editingRecord as Record<string, unknown>).updatedAt;
         if (!expectedUpdatedAt) {
+          await draft.markSubmissionFailure(new Error('Record version is unavailable. Refreshing latest records...'));
           message.warning('Record version is unavailable. Refreshing latest records...');
           queryClient.invalidateQueries({ queryKey: ['master', entity] });
           return;
         }
         await updateMutation.mutateAsync({
           id: editingRecord.id,
-          payload: { ...values, expectedUpdatedAt },
+          payload: { ...values, expectedUpdatedAt, idempotencyKey: idemKey },
         });
         await draft.markSubmissionSuccess();
       } else {
-        await createMutation.mutateAsync(values);
+        await createMutation.mutateAsync({ ...values, idempotencyKey: idemKey });
         await draft.markSubmissionSuccess();
       }
     } catch (err) {

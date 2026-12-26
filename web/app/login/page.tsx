@@ -96,7 +96,14 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    acquireLocation();
+    let active = true;
+    const id = setTimeout(() => {
+      if (active) void acquireLocation();
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(id);
+    };
   }, [acquireLocation]);
 
   useEffect(() => {
@@ -268,7 +275,7 @@ export default function LoginPage() {
                   borderRadius: 3,
                 }}
               >
-                Acquiring GPS...
+                Locating...
               </span>
             )}
             {gpsStatus === 'denied' && (
@@ -310,11 +317,11 @@ export default function LoginPage() {
                 </span>
               </span>
             ) : gpsStatus === 'requesting' ? (
-              <span>Acquiring exact GPS satellite coordinates for audit verification...</span>
+              <span>Checking approximate city/region location for audit logging...</span>
             ) : gpsStatus === 'denied' ? (
-              <span>GPS permission not granted. Please allow location access in your browser to record exact audit coordinates.</span>
+              <span>Location permission not granted. Sign-in can continue; only approximate city/region information (no raw GPS coordinates) is logged when available.</span>
             ) : (
-              <span>Requesting browser location permission...</span>
+              <span>Checking optional browser location for approximate city/region audit logging...</span>
             )}
           </div>
         </div>

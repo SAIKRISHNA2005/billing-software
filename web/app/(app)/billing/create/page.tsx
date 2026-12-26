@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Form, Input, InputNumber, Button, Card, Row, Col, Table, DatePicker, Typography, Tag, Modal, Space, message, Divider } from 'antd';
+import { Alert, Form, Input, InputNumber, Button, Card, Row, Col, Table, DatePicker, Typography, Tag, Modal, Space, message, Divider } from 'antd';
 import { FileAddOutlined, SaveOutlined, CheckOutlined, PlusOutlined, DeleteOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
@@ -103,7 +103,9 @@ export default function CreateBillPage() {
               const missing = pendingItems.filter((it: any) => ids.includes(it.enquiryId) && !loadedIds.has(it.enquiryId));
               fullEnquiries.push(...missing);
             }
-          } catch {}
+          } catch (fetchErr) {
+            console.warn('[BillingCreate] Failed to fetch supplementary pending enquiries:', fetchErr);
+          }
         }
 
         if (fullEnquiries.length > 0) {
@@ -155,7 +157,7 @@ export default function CreateBillPage() {
           if (Array.isArray(e.customCharges)) {
             customList = e.customCharges;
           } else if (typeof e.customCharges === 'string' && e.customCharges.trim().startsWith('[')) {
-            try { customList = JSON.parse(e.customCharges); } catch {}
+            try { customList = JSON.parse(e.customCharges); } catch (parseErr) { console.warn('[BillingCreate] Invalid customCharges JSON for enquiry', e?.enquiryId, parseErr); }
           }
           customList.forEach((cc: any, ccIdx: number) => {
             const ccAmt = Number(cc.amount || cc.chargeAmount) || 0;
@@ -211,7 +213,8 @@ export default function CreateBillPage() {
   };
 
   useEffect(() => {
-    fetchBillPreviewAndDetails();
+    const t = setTimeout(() => { void fetchBillPreviewAndDetails(); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -468,6 +471,15 @@ export default function CreateBillPage() {
             </Button>
           }
         >
+          {items.some((it) => (Number(it.amount) || 0) < 0) && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="Advance deductions are pre-filled from shared enquiry fields (advanceAmount / extraAdvance)"
+              description="Under Option B accounting semantics, these fields also count toward Vendor Trip Payable. Confirm each negative line item applies to this customer invoice before saving."
+            />
+          )}
           <Table
             columns={columns}
             dataSource={items}

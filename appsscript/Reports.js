@@ -9,6 +9,18 @@ var ReportsModule = (function () {
   var LOADING_EXPENSES_SHEET = 'loading_expenses';
   var GENERAL_EXPENSES_SHEET = 'general_expenses';
 
+  function _toPaise(val) {
+    return (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function')
+      ? FinanceUtils.parseOptionalStoredToPaise(val, { allowNegative: false })
+      : Math.max(0, Math.round((Number(val) || 0) * 100));
+  }
+
+  function _toRupees(paise) {
+    return (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
+      ? FinanceUtils.paiseToRupeesNumber(paise)
+      : Math.round(paise) / 100;
+  }
+
   /**
    * Helper to normalize date string to YYYY-MM-DD
    */
@@ -39,7 +51,9 @@ var ReportsModule = (function () {
         var day = ('0' + dateObj.getDate()).slice(-2);
         return year + '-' + month + '-' + day;
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[ReportsModule] Date parse fallback for "' + s + '":', e && e.message ? e.message : e);
+    }
     return s.length >= 10 ? s.substring(0, 10) : s;
   }
 
@@ -210,11 +224,13 @@ var ReportsModule = (function () {
       date: targetDate,
       displayDate: formatDateDisplay(targetDate),
       isShowingAll: (isViewAll || todayEnquiries.length === 0),
-      totalEnquiries: todayEnquiries.length > 0 ? todayEnquiries.length : enquiries.length,
+      totalEnquiries: isViewAll ? enquiries.length : (todayEnquiries.length > 0 ? todayEnquiries.length : enquiries.length),
       completedJobs: todayCompleted.length,
       pendingJobs: todayPending.length,
-      billsGenerated: todayBills.length > 0 ? todayBills.length : bills.length,
-      totalBilling: totalBillingToday > 0 ? totalBillingToday : _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0)),
+      billsGenerated: isViewAll ? bills.length : (todayBills.length > 0 ? todayBills.length : bills.length),
+      totalBilling: isViewAll
+        ? _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0))
+        : (totalBillingToday > 0 ? totalBillingToday : _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0))),
       totalExpenses: totalExpensesToday,
       loadingExpensesTotal: todayLoadingExpTotal,
       generalExpensesTotal: todayGeneralExpTotal,
@@ -306,16 +322,16 @@ var ReportsModule = (function () {
     var grandTotalTrips = 0;
     var grandTotalCompleted = 0;
     var grandTotalPending = 0;
-    var grandTotalBilling = 0;
+    var grandTotalBillingPaise = 0;
 
     Object.keys(companyGroups).forEach(function (cid) {
       var group = companyGroups[cid];
-      group.totalBilling = companyBillingMap[cid] || 0;
+      group.totalBilling = _toRupees(_toPaise(companyBillingMap[cid] || 0));
 
       grandTotalTrips += group.totalTrips;
       grandTotalCompleted += group.completedTrips;
       grandTotalPending += group.pendingTrips;
-      grandTotalBilling += group.totalBilling;
+      grandTotalBillingPaise += _toPaise(group.totalBilling);
 
       items.push(group);
     });
@@ -329,7 +345,7 @@ var ReportsModule = (function () {
         totalTrips: grandTotalTrips,
         completedTrips: grandTotalCompleted,
         pendingTrips: grandTotalPending,
-        totalBilling: grandTotalBilling
+        totalBilling: _toRupees(grandTotalBillingPaise)
       }
     };
   }

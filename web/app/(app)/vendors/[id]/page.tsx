@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 import {
   Card,
   Row,
@@ -49,14 +49,11 @@ import { useTheme } from '@/components/providers/ThemeContext';
 
 const { Title, Text } = Typography;
 
-interface VendorDetailProps {
-  params: { id: string };
-}
-
 const PAYMENT_MODES = ['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'Other'];
 
-export default function VendorDetailPage({ params }: VendorDetailProps) {
-  const { id: vendorId } = params;
+export default function VendorDetailPage() {
+  const params = useParams<{ id: string }>();
+  const vendorId = params.id;
   const router = useRouter();
   const { themeMode } = useTheme();
   const isDark = themeMode === 'dark';
@@ -105,7 +102,8 @@ export default function VendorDetailPage({ params }: VendorDetailProps) {
   }, [vendorId]);
 
   useEffect(() => {
-    fetchVendorData();
+    const t = setTimeout(() => { void fetchVendorData(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchVendorData]);
 
   const evaluateOverpayment = (amount: number, enquiryId?: string) => {

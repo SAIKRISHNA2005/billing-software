@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callAppsScript } from '@/lib/server/appsScriptClient';
 import { SESSION_COOKIE_NAME } from '@/lib/server/session';
-import { serverCache } from '@/lib/server/cache';
 
 const LoginSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -40,7 +39,33 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const body = await req.json();
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json(
+          {
+            success: false,
+            data: null,
+            message: 'Request body must be a valid JSON object',
+            errors: [{ code: 'INVALID_JSON', message: 'Request body must be a valid JSON object' }],
+          },
+          { status: 400 }
+        );
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          data: null,
+          message: 'Invalid JSON request body',
+          errors: [{ code: 'INVALID_JSON', message: 'Request body must be valid JSON' }],
+        },
+        { status: 400 }
+      );
+    }
+
     const parseResult = LoginSchema.safeParse(body);
 
     if (!parseResult.success) {
@@ -48,8 +73,8 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           data: null,
-          message: parseResult.error.errors[0]?.message || 'Invalid input',
-          errors: parseResult.error.errors,
+          message: parseResult.error.issues[0]?.message || 'Invalid input',
+          errors: parseResult.error.issues,
         },
         { status: 400 }
       );
@@ -67,21 +92,12 @@ export async function POST(req: NextRequest) {
     const region = req.headers.get('x-vercel-ip-country-region') || req.headers.get('cf-region');
     const country = req.headers.get('x-vercel-ip-country') || req.headers.get('cf-ipcountry');
 
+    // Privacy minimization (F-26): store coarse city/region/country rather than raw GPS coordinates
     let location = body.location || body.clientLocation;
-    const lat = body.latitude !== undefined ? Number(body.latitude) : null;
-    const lng = body.longitude !== undefined ? Number(body.longitude) : null;
-    const acc = body.accuracy !== undefined ? Math.round(Number(body.accuracy)) : null;
-
-    if (lat !== null && lng !== null && !isNaN(lat) && !isNaN(lng)) {
-      const coordsStr = `GPS: ${lat.toFixed(6)}, ${lng.toFixed(6)}${acc ? ` (±${acc}m)` : ''}`;
-      if (location && typeof location === 'string') {
-        if (!location.includes('GPS:')) {
-          location = `${location} [${coordsStr}]`;
-        }
-      } else {
-        location = `Exact Location [${coordsStr}]`;
-      }
-    } else if (!location) {
+    if (typeof location === 'string') {
+      location = location.replace(/\s*\[?GPS:[^\]]*\]?/gi, '').trim();
+    }
+    if (!location) {
       if (city && country) {
         location = `${city}, ${region ? region + ', ' : ''}${country}`;
       } else {
@@ -115,10 +131,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Cache authenticated user session in serverCache
-    serverCache.set('user_session_' + result.data.token, result.data.user, 180);
-
-    // Set httpOnly secure cookie with the opaque token
+    // Set httpOnly secure cookie with the opaque token (removed dead serverCache write; /api/auth/me validates authoritatively)
     const response = NextResponse.json({
       success: true,
       data: { user: result.data.user },
@@ -135,13 +148,14 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'An unexpected error occurred during login';
+    console.error('[AuthLoginRoute] Unexpected error:', error);
+    const msg = 'An unexpected error occurred during login';
     return NextResponse.json(
       {
         success: false,
         data: null,
         message: msg,
-        errors: [{ message: msg }],
+        errors: [{ code: 'INTERNAL_ERROR', message: msg }],
       },
       { status: 500 }
     );

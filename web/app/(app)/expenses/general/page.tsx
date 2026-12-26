@@ -35,6 +35,7 @@ import axios from 'axios';
 import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
+import { formatCurrencyINR } from '@/lib/utils/format';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 import {
   GeneralExpenseItem,
@@ -111,7 +112,8 @@ export default function GeneralExpensesPage() {
   }, [page, pageSize, searchText, categoryFilter, dateRange]);
 
   useEffect(() => {
-    fetchExpenses();
+    const t = setTimeout(() => { void fetchExpenses(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchExpenses]);
 
   const handleResetFilters = () => {
@@ -212,7 +214,11 @@ export default function GeneralExpensesPage() {
       };
 
       if (editingItem) {
-        const res = await axios.put(`/api/expenses/general/${editingItem.id}`, payload);
+        const expectedUpdatedAt = (editingItem as { updatedAt?: string }).updatedAt || '';
+        const res = await axios.put(`/api/expenses/general/${editingItem.id}`, {
+          ...payload,
+          expectedUpdatedAt,
+        });
         if (res.data.success) {
           await draft.markSubmissionSuccess();
           message.success('General expense updated successfully');
@@ -413,9 +419,7 @@ export default function GeneralExpensesPage() {
           <Card size="small" className="spt-kpi-card spt-kpi-steel">
             <Statistic
               title={<span style={{ fontSize: 12, textTransform: 'uppercase', color: isDark ? '#94A3B8' : '#5F6B73', fontWeight: 600 }}>Total General Expenses</span>}
-              value={summaryTotals.totalAmount}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summaryTotals.totalAmount)}
               valueStyle={{ color: isDark ? '#38BDF8' : '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -434,9 +438,7 @@ export default function GeneralExpensesPage() {
           <Card size="small" className="spt-kpi-card spt-kpi-green">
             <Statistic
               title={<span style={{ fontSize: 12, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Salary-Related</span>}
-              value={summaryTotals.categoryBreakdown['Salary-Related'] || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summaryTotals.categoryBreakdown['Salary-Related'] || 0)}
               valueStyle={{ color: '#3F6F4A', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

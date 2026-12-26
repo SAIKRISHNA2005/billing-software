@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Typography, Breadcrumb, message, Spin, Alert, Button } from 'antd';
-import { useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { EditOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { EnquiryForm } from '@/components/enquiry/EnquiryForm';
@@ -10,14 +10,9 @@ import { apiClient } from '@/lib/api/client';
 
 const { Title, Paragraph } = Typography;
 
-interface PageProps {
-  params: {
-    id: string;
-  };
-}
-
-export default function EditEnquiryPage({ params }: PageProps) {
-  const { id } = params;
+export default function EditEnquiryPage() {
+  const params = useParams<{ id: string }>();
+  const id = params.id;
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);

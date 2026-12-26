@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
+import { parseJsonObject } from '@/lib/server/validation';
 
 const UpdateVendorPaymentSchema = z.object({
   vendorId: z.string().optional(),
@@ -20,7 +21,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -42,7 +43,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },
@@ -51,15 +52,19 @@ export async function PUT(
     }
 
     const { id } = await params;
-    const body = await req.json();
+    const __parsed_body = await parseJsonObject(req);
+    if (!__parsed_body.ok) {
+      return NextResponse.json(__parsed_body.body, { status: __parsed_body.status });
+    }
+    const body = __parsed_body.data;
     const parseResult = UpdateVendorPaymentSchema.safeParse(body);
     if (!parseResult.success) {
       return NextResponse.json(
         {
           success: false,
           data: null,
-          message: parseResult.error.errors[0]?.message || 'Invalid input data',
-          errors: parseResult.error.errors,
+          message: parseResult.error.issues[0]?.message || 'Invalid input data',
+          errors: parseResult.error.issues,
         },
         { status: 400 }
       );
@@ -82,7 +87,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionToken = getSessionToken();
+    const sessionToken = await getSessionToken();
     if (!sessionToken) {
       return NextResponse.json(
         { success: false, data: null, message: 'Unauthorized: No active session' },

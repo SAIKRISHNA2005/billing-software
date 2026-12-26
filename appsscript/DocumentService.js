@@ -82,6 +82,15 @@ var DocumentServiceModule = (function () {
     var uploadedDocs = [];
     var vehicleFieldUpdates = {};
 
+    var ALLOWED_MIME_TYPES = {
+      'application/pdf': true,
+      'image/jpeg': true,
+      'image/jpg': true,
+      'image/png': true,
+      'image/webp': true,
+    };
+    var MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+
     for (var i = 0; i < files.length; i++) {
       var item = files[i];
       if (!item.base64Data) {
@@ -90,7 +99,14 @@ var DocumentServiceModule = (function () {
 
       var rawCategory = String(item.category || 'OTHER').toUpperCase().trim();
       var category = ALLOWED_CATEGORIES.indexOf(rawCategory) !== -1 ? rawCategory : 'OTHER';
-      var mimeType = item.mimeType || 'application/pdf';
+      var mimeType = String(item.mimeType || 'application/pdf').toLowerCase().trim();
+      if (!ALLOWED_MIME_TYPES[mimeType]) {
+        throw new Error('VALIDATION_ERROR: Unsupported file MIME type "' + mimeType + '". Allowed: PDF, JPEG, PNG, WEBP.');
+      }
+      var approxBytes = Math.round(String(item.base64Data).length * 0.75);
+      if (approxBytes > MAX_UPLOAD_BYTES) {
+        throw new Error('VALIDATION_ERROR: File exceeds maximum allowed upload size of 10 MB.');
+      }
       var rawName = (item.fileName || item.originalFileName || (category + '.pdf')).trim();
 
       // Clean file name

@@ -186,10 +186,13 @@ export default function ConsolidatedBillingReportPage() {
   }, []);
 
   useEffect(() => {
-    fetchMasters();
-    fetchBillingReport();
-    fetchPayments();
-    fetchAgeingReport();
+    const t = setTimeout(() => {
+      void fetchMasters();
+      void fetchBillingReport();
+      void fetchPayments();
+      void fetchAgeingReport();
+    }, 0);
+    return () => clearTimeout(t);
   }, [fetchBillingReport, fetchPayments, fetchAgeingReport]);
 
   // Filtered invoices by search
@@ -761,9 +764,7 @@ export default function ConsolidatedBillingReportPage() {
           <Card loading={reportLoading} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Billed Revenue</span>}
-              value={totals.totalBilled || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totals.totalBilled || 0)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -781,9 +782,7 @@ export default function ConsolidatedBillingReportPage() {
           <Card loading={reportLoading} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Payments Received</span>}
-              value={totalPaidFromReport}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totalPaidFromReport)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -792,9 +791,7 @@ export default function ConsolidatedBillingReportPage() {
           <Card loading={reportLoading} className={`spt-kpi-card ${totalOutstandingReceivable > 0 ? 'spt-kpi-amber' : 'spt-kpi-green'}`} size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Outstanding Balance</span>}
-              value={totalOutstandingReceivable}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totalOutstandingReceivable)}
               valueStyle={{ color: totalOutstandingReceivable > 0 ? (isDark ? '#FBBF24' : '#C58A2A') : (isDark ? '#4ADE80' : '#3F6F4A'), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

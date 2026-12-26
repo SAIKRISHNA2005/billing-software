@@ -162,7 +162,8 @@ export default function PendingJobsPage() {
   }, [page, pageSize, sortField, sortOrder, search, companyId, clientId, stage, loadingType, dateRange]);
 
   useEffect(() => {
-    fetchPendingJobs();
+    const t = setTimeout(() => { void fetchPendingJobs(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchPendingJobs]);
 
   // Handle Mark Completed click

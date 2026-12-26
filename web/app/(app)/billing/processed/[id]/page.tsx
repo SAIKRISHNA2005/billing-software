@@ -54,7 +54,9 @@ export default function ProcessedBillDetailPage() {
   };
 
   useEffect(() => {
-    if (id) fetchBillDetail();
+    if (!id) return;
+    const t = setTimeout(() => { void fetchBillDetail(); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 

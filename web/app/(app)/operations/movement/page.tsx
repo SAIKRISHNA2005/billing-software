@@ -217,7 +217,8 @@ function VehicleManagementContent() {
   }, [highlightVehicleId, handleOpenDetails]);
 
   useEffect(() => {
-    fetchVehicles();
+    const t = setTimeout(() => { void fetchVehicles(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchVehicles]);
 
   // Filtered vehicles

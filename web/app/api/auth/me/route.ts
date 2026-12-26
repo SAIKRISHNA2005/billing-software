@@ -11,7 +11,7 @@ interface MeResponseData {
 }
 
 export async function GET() {
-  const token = getSessionToken();
+  const token = await getSessionToken();
 
   if (!token) {
     return NextResponse.json(

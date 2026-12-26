@@ -124,7 +124,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
           (b: any) => b.id === cleanIdentifier || b.billNumber === cleanIdentifier
         );
       }
-    } catch {}
+    } catch (err) { console.warn('[billDataMapper] Bill lookup fallback failed (L127):', err); }
   }
 
   // 1c. If still not found, check if cleanIdentifier is an Enquiry ID or Enquiry Number
@@ -140,7 +140,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
           (Array.isArray(b.enquiries) && b.enquiries.some((e: any) => e.id === cleanIdentifier || e.enquiryNumber === cleanIdentifier))
         );
       }
-    } catch {}
+    } catch (err) { console.warn('[billDataMapper] Bill lookup fallback failed (L143):', err); }
 
     // If still not found, fetch the enquiry directly
     if (!bill) {
@@ -156,7 +156,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
                 if (bRes.success && bRes.data) {
                   bill = bRes.data;
                 }
-              } catch {}
+              } catch (err) { console.warn('[billDataMapper] Secondary bill fetch failed (L159):', err); }
             }
 
             // If enquiry is still unbilled or draft, construct a bill representation from the enquiry
@@ -189,7 +189,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
             }
           }
         }
-      } catch {}
+      } catch (err) { console.warn('[billDataMapper] Master lookup enrichment skipped (L192):', err); }
     }
   }
 
@@ -221,7 +221,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
           enquiryIds.includes(String(e.enquiryNumber))
         );
       }
-    } catch {}
+    } catch (err) { console.warn('[billDataMapper] Company enrichment lookup skipped (L224):', err); }
 
     // Fallback: If any enquiryId was missing from enquiry.list, fetch via enquiry.get
     if (linkedEnquiries.length < enquiryIds.length) {
@@ -234,7 +234,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
               const eObj = single.data.enquiry || single.data;
               linkedEnquiries.push(eObj);
             }
-          } catch {}
+          } catch (err) { console.warn('[billDataMapper] Linked enquiry fetch skipped (L237):', err); }
         }
       }
     }
@@ -254,7 +254,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         if (!clientGstin && (cltRes.data.gstin || cltRes.data.gstNo)) clientGstin = cltRes.data.gstin || cltRes.data.gstNo;
         if (!clientPan && (cltRes.data.pan || cltRes.data.panNo)) clientPan = cltRes.data.pan || cltRes.data.panNo;
       }
-    } catch {}
+    } catch (err) { console.warn('[billDataMapper] Client PAN enrichment skipped (L257):', err); }
   }
 
   if (!clientAddress) {
@@ -280,7 +280,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         if (v.id && v.vehicleNumber) vehicleMap.set(v.id, v.vehicleNumber);
       });
     }
-  } catch {}
+  } catch (err) { console.warn('[billDataMapper] Master enrichment lookup skipped (L283):', err); }
 
   try {
     const cRes = await callAppsScript<any>('containers.list', { limit: 100 }, sessionToken);
@@ -289,7 +289,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         if (c.id && c.containerNumber) containerMap.set(c.id, c.containerNumber);
       });
     }
-  } catch {}
+  } catch (err) { console.warn('[billDataMapper] Master enrichment lookup skipped (L292):', err); }
 
   // 4c. Resolve Route & Container Sizes
   let loadType = 'Export';
@@ -500,7 +500,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
               amount: Number(cc.amount || cc.chargeAmount) || 0,
             }));
           }
-        } catch {}
+        } catch (err) { console.warn('[billDataMapper] Optional bill item metadata parse skipped (L503):', err); }
       }
 
       // Also extract custom charges from bill's rawItems for this enquiry
@@ -746,7 +746,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
   if (bill.companySnapshotJson && typeof bill.companySnapshotJson === 'string') {
     try {
       snapshot = JSON.parse(bill.companySnapshotJson);
-    } catch {}
+    } catch (err) { console.warn('[billDataMapper] Invalid companySnapshotJson (L749):', err); }
   } else if (bill.companySnapshot && typeof bill.companySnapshot === 'object') {
     snapshot = bill.companySnapshot;
   }
@@ -757,7 +757,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     if (sRes.success && sRes.data) {
       liveSettings = sRes.data;
     }
-  } catch {}
+  } catch (err) { console.warn('[billDataMapper] Live settings fallback skipped (L760):', err); }
 
   const resolvedCompany = {
     id: bill.companyId || snapshot?.companyId || 'CMP-001',

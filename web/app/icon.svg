@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="TMS Billing">
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <rect x="8" y="18" width="32" height="24" rx="4" fill="#0284c7"/>
+  <path d="M40 24h10l6 8v10H40V24z" fill="#38bdf8"/>
+  <rect x="44" y="27" width="7" height="6" rx="1" fill="#e0f2fe"/>
+  <circle cx="20" cy="44" r="5" fill="#f8fafc"/>
+  <circle cx="20" cy="44" r="2" fill="#0f172a"/>
+  <circle cx="48" cy="44" r="5" fill="#f8fafc"/>
+  <circle cx="48" cy="44" r="2" fill="#0f172a"/>
+  <rect x="13" y="24" width="16" height="3" rx="1.5" fill="#e0f2fe"/>
+  <rect x="13" y="30" width="22" height="3" rx="1.5" fill="#bae6fd"/>
+  <rect x="13" y="36" width="14" height="3" rx="1.5" fill="#e0f2fe"/>
+</svg>

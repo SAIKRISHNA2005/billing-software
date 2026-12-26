@@ -100,7 +100,8 @@ export default function TrashbinPage() {
   }, [activeTab, searchText]);
 
   useEffect(() => {
-    fetchTrash();
+    const t = setTimeout(() => { void fetchTrash(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchTrash]);
 
   const handleRestore = async (item: TrashItem) => {
@@ -165,7 +166,7 @@ export default function TrashbinPage() {
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);
-          message.success('Master Production Excel snapshot with all trashbin sheets downloaded!');
+          message.success('Master workbook snapshot with all trashbin sheets downloaded!');
         } else if (payload?.downloadUrl) {
           const link = document.createElement('a');
           link.href = payload.downloadUrl;
@@ -174,7 +175,7 @@ export default function TrashbinPage() {
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);
-          message.success('Master Production Excel download started!');
+          message.success('Master workbook download started!');
         } else {
           message.error(res.data?.message || 'No download payload returned');
         }
@@ -256,7 +257,7 @@ export default function TrashbinPage() {
           {record.amount !== null && record.amount !== undefined && record.amount > 0 && (
             <div style={{ marginTop: 2 }}>
               <Tag color="green" style={{ fontWeight: 600 }}>
-                ₹{Number(record.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                ₹{Number(record.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </Tag>
             </div>
           )}
@@ -293,7 +294,7 @@ export default function TrashbinPage() {
       ),
     },
     {
-      title: 'Production Excel Sheet',
+      title: 'Master Workbook Sheet',
       dataIndex: 'sheetName',
       key: 'sheetName',
       width: 190,
@@ -321,7 +322,7 @@ export default function TrashbinPage() {
       render: (_: any, record: TrashItem) => (
         <Popconfirm
           title="Restore this record?"
-          description={`This will restore ${record.title} back to its active page and active sheet in the master production Excel.`}
+          description={`This will restore ${record.title} back to its active page and active sheet in the master workbook.`}
           onConfirm={() => handleRestore(record)}
           okText="Restore"
           cancelText="Cancel"
@@ -386,7 +387,7 @@ export default function TrashbinPage() {
                 Trashbin &amp; Data Recovery Vault
               </Title>
               <Text type="secondary" style={{ fontSize: 13 }}>
-                Review and restore deleted records for each page. All changes reflect in the master production Excel in real time.
+                Review and restore deleted records for each page. All changes reflect in the connected master workbook in real time.
               </Text>
             </div>
           </div>

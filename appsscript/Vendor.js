@@ -603,9 +603,9 @@ const VendorModule = {
     requireSession(sessionToken);
     filters = filters || {};
 
-    const allVendors = SheetRepo.getAllRows('vendors', true);
-    const allEnquiries = SheetRepo.getAllRows('enquiries', true);
-    const allPayments = SheetRepo.getAllRows('vendor_payments', true);
+    const allVendors = SheetRepo.getAllRows('vendors', false).filter((v) => SheetRepo.isRowActive(v));
+    const allEnquiries = SheetRepo.getAllRows('enquiries', false);
+    const allPayments = SheetRepo.getAllRows('vendor_payments', false);
     const allVehicles = SheetRepo.getAllRows('vehicles', true);
 
     const vehicleMap = {};
@@ -707,6 +707,8 @@ const VendorModule = {
       totalAmount: 0,
       paid: 0,
       pending: 0,
+      grossPending: 0,
+      overpaidCredit: 0,
     };
 
     const targetVendors = filters.vendorId
@@ -768,6 +770,11 @@ const VendorModule = {
         grandTotal.totalAmount += row.totalAmount;
         grandTotal.paid += row.paid;
         grandTotal.pending += row.pending;
+        if (row.pending > 0) {
+          grandTotal.grossPending += row.pending;
+        } else if (row.pending < 0) {
+          grandTotal.overpaidCredit += row.pending;
+        }
       }
     });
 
@@ -780,6 +787,8 @@ const VendorModule = {
     grandTotal.totalAmount = Math.round(grandTotal.totalAmount * 100) / 100;
     grandTotal.paid = Math.round(grandTotal.paid * 100) / 100;
     grandTotal.pending = Math.round(grandTotal.pending * 100) / 100;
+    grandTotal.grossPending = Math.round(grandTotal.grossPending * 100) / 100;
+    grandTotal.overpaidCredit = Math.round(grandTotal.overpaidCredit * 100) / 100;
 
     return {
       rows,

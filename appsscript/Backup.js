@@ -450,7 +450,8 @@ var BackupModule = (function() {
         env.sheetRepo.insertRow('backup_runs', rowData, rowData.initiatedBy || 'system');
       }
     } catch (e) {
-      // Manifest in Drive remains authoritative if sheet write fails
+      // Manifest in Drive remains authoritative if sheet write fails, but emit observable warning
+      console.warn('[BackupModule] Failed to record backup_runs row:', e && e.message ? e.message : e);
     }
   }
 
@@ -463,7 +464,7 @@ var BackupModule = (function() {
         env.sheetRepo.updateRow('backup_runs', runId, updates, actor || 'system');
       }
     } catch (e) {
-      // Ignore if row not present
+      console.warn('[BackupModule] Failed to update backup_runs row ' + runId + ':', e && e.message ? e.message : e);
     }
   }
 
@@ -707,6 +708,17 @@ var BackupModule = (function() {
       var folder = env.driveApp.getFolderById(folderInfo.folderId);
       var stagingIds = getConfiguredStagingWorkbooks(deps);
 
+      // Prevent accidental overwrite of an existing backup manifest sharing the same runId
+      var existingManifestName = manifestPrefix + runId + '.json';
+      if (folder.getFilesByName) {
+        var existingByName = folder.getFilesByName(existingManifestName);
+        if (existingByName && existingByName.hasNext()) {
+          var colErr = new Error('BACKUP_RUN_ID_EXISTS: Backup manifest already exists for runId ' + runId + '. Refusing to overwrite.');
+          colErr.code = 'BACKUP_RUN_ID_EXISTS';
+          throw colErr;
+        }
+      }
+
       // Copy and verify each of the 4 workbooks
       for (var i = 0; i < WORKBOOK_KEYS.length; i++) {
         var key = WORKBOOK_KEYS[i];
@@ -815,7 +827,11 @@ var BackupModule = (function() {
           failManifestId = mf.getId();
         }
       } catch (mfErr) {
-        // Ignore secondary manifest write error
+        console.warn('[BackupModule] Failed to write failure manifest for ' + runId + ':', mfErr && mfErr.message ? mfErr.message : mfErr);
+      }
+
+      if (/permission|access denied|quota|storage|limit exceeded|insufficient/i.test(errMsg)) {
+        err.code = err.code || 'BACKUP_STORAGE_OR_PERMISSION_ERROR';
       }
 
       _recordBackupRunRow({
@@ -1095,6 +1111,96 @@ var BackupModule = (function() {
     }
   }
 
+  /**
+   * Read-only inventory snapshot of Drive documents under DOCUMENT_ROOT_FOLDER_ID (no extra OAuth scopes).
+   * Deterministic precedence: opts.documentsRootFolderId -> DOCUMENT_ROOT_FOLDER_ID (canonical) -> DOCUMENTS_ROOT_FOLDER_ID (legacy fallback).
+   * Safe and capped to avoid Apps Script execution timeouts. Does not copy, move, or mutate any Drive file.
+   */
+  function snapshotDriveDocumentsInventory(opts, deps) {
+    opts = opts || {};
+    var env = _getEnv(deps);
+    var props = env.propertiesService ? env.propertiesService.getScriptProperties() : null;
+    var explicitId = String(opts.documentsRootFolderId !== undefined && opts.documentsRootFolderId !== null ? opts.documentsRootFolderId : '').trim();
+    var singularId = String(props ? (props.getProperty('DOCUMENT_ROOT_FOLDER_ID') || '') : '').trim();
+    var pluralId = String(props ? (props.getProperty('DOCUMENTS_ROOT_FOLDER_ID') || '') : '').trim();
+    var rootFolderId = explicitId || singularId || pluralId;
+    var configSource = explicitId ? 'option' : (singularId ? 'DOCUMENT_ROOT_FOLDER_ID' : (pluralId ? 'DOCUMENTS_ROOT_FOLDER_ID' : 'none'));
+    if (!rootFolderId) {
+      return {
+        included: false,
+        reason: 'DOCUMENT_ROOT_FOLDER_ID not configured',
+        configSource: 'none',
+        fileCount: 0,
+        truncated: false,
+        files: [],
+      };
+    }
+    if (!/^[A-Za-z0-9_-]{3,}$/.test(rootFolderId)) {
+      var fmtErr = new Error('BACKUP_CONFIG_INVALID: Invalid Drive documents root folder configuration (' + configSource + ').');
+      fmtErr.code = 'BACKUP_CONFIG_INVALID';
+      throw fmtErr;
+    }
+
+    var maxFiles = typeof opts.maxFiles === 'number' && opts.maxFiles > 0 ? opts.maxFiles : 2000;
+    var rootFolder;
+    try {
+      rootFolder = env.driveApp.getFolderById(rootFolderId);
+      if (!rootFolder) {
+        throw new Error('Folder not found');
+      }
+    } catch (e) {
+      var permErr = new Error('BACKUP_STORAGE_OR_PERMISSION_ERROR: Unable to read Drive documents root folder (' + configSource + ').');
+      permErr.code = 'BACKUP_STORAGE_OR_PERMISSION_ERROR';
+      throw permErr;
+    }
+
+    var files = [];
+    var totalBytes = 0;
+    var truncated = false;
+    var stack = [{ folder: rootFolder, path: rootFolder.getName ? rootFolder.getName() : 'root' }];
+
+    while (stack.length > 0 && !truncated) {
+      var current = stack.pop();
+      var fit = current.folder.getFiles();
+      while (fit.hasNext()) {
+        if (files.length >= maxFiles) {
+          truncated = true;
+          break;
+        }
+        var f = fit.next();
+        if (f.isTrashed && f.isTrashed()) continue;
+        var sz = f.getSize ? Number(f.getSize()) || 0 : 0;
+        totalBytes += sz;
+        files.push({
+          id: f.getId(),
+          name: f.getName ? String(f.getName()) : '',
+          mimeType: f.getMimeType ? String(f.getMimeType()) : '',
+          sizeBytes: sz,
+          updatedAt: f.getLastUpdated ? f.getLastUpdated().toISOString() : '',
+          parentPath: current.path,
+        });
+      }
+      if (!truncated && current.folder.getFolders) {
+        var subIt = current.folder.getFolders();
+        while (subIt.hasNext()) {
+          var sub = subIt.next();
+          if (sub.isTrashed && sub.isTrashed()) continue;
+          stack.push({ folder: sub, path: current.path + '/' + (sub.getName ? sub.getName() : '') });
+        }
+      }
+    }
+
+    return {
+      included: true,
+      capturedAt: env.nowFn().toISOString(),
+      rootFolderId: rootFolderId,
+      fileCount: files.length,
+      totalBytes: totalBytes,
+      truncated: truncated,
+      files: files,
+    };
+  }
+
   return {
     assertBackupAuthorized: assertBackupAuthorized,
     assertStagingBackupAuthorized: assertStagingBackupAuthorized,
@@ -1114,6 +1220,7 @@ var BackupModule = (function() {
     runFourWorkbookBackup: runFourWorkbookBackup,
     installBackupTrigger: installBackupTrigger,
     restoreFourWorkbooksToIsolatedTargets: restoreFourWorkbooksToIsolatedTargets,
+    snapshotDriveDocumentsInventory: snapshotDriveDocumentsInventory,
   };
 })();
 

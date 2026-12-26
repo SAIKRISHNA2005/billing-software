@@ -34,7 +34,7 @@ import {
   FileTextOutlined,
 } from '@ant-design/icons';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 import { apiClient } from '@/lib/api/client';
 import { StageStepper } from '@/components/enquiry/StageStepper';
 import { MovementTimesModal } from '@/components/enquiry/MovementTimesModal';
@@ -45,14 +45,9 @@ import { useTheme } from '@/components/providers/ThemeContext';
 
 const { Title, Text, Paragraph } = Typography;
 
-interface PageProps {
-  params: {
-    id: string;
-  };
-}
-
-export default function EnquiryDetailPage({ params }: PageProps) {
-  const { id } = params;
+export default function EnquiryDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = params.id;
   const router = useRouter();
   const { isDark } = useTheme();
 
@@ -77,7 +72,8 @@ export default function EnquiryDetailPage({ params }: PageProps) {
   }, [id]);
 
   useEffect(() => {
-    fetchEnquiryDetail();
+    const t = setTimeout(() => { void fetchEnquiryDetail(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchEnquiryDetail]);
 
   if (loading) {

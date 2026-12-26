@@ -60,14 +60,14 @@ var DriveServiceModule = (function () {
         var found = folders.next();
         try {
           scriptProps.setProperty('DOCUMENT_ROOT_FOLDER_ID', found.getId());
-        } catch (e) {}
+        } catch (e) { console.warn('[DriveService] Unable to cache existing DOCUMENT_ROOT_FOLDER_ID:', e && e.message ? e.message : e); }
         return found;
       }
 
       var created = DriveApp.createFolder(DEFAULT_ROOT_FOLDER_NAME);
       try {
         scriptProps.setProperty('DOCUMENT_ROOT_FOLDER_ID', created.getId());
-      } catch (e) {}
+      } catch (e) { console.warn('[DriveService] Unable to cache created DOCUMENT_ROOT_FOLDER_ID:', e && e.message ? e.message : e); }
       return created;
     } catch (e) {
       Logger.log('Error resolving root folder: ' + e.message);
@@ -151,7 +151,7 @@ var DriveServiceModule = (function () {
             var existingFolder = DriveApp.getFolderById(cached.driveFolderId);
             if (existingFolder) {
               if (existingFolder.getName() !== folderName) {
-                try { existingFolder.setName(folderName); } catch (renErr) {}
+                try { existingFolder.setName(folderName); } catch (renErr) { console.warn('[DriveService] Could not rename existing vehicle folder:', renErr && renErr.message ? renErr.message : renErr); }
                 SheetRepoModule.updateRow('document_folders', cached.id, {
                   entityName: folderName,
                   updatedAt: new Date().toISOString()
@@ -175,7 +175,7 @@ var DriveServiceModule = (function () {
             var oldNameFolders = rootFolder.getFoldersByName(cleanNumber + ' Documents');
             if (oldNameFolders.hasNext()) {
               targetFolder = oldNameFolders.next();
-              try { targetFolder.setName(folderName); } catch (e) {}
+              try { targetFolder.setName(folderName); } catch (e) { console.warn('[DriveService] Could not rename legacy vehicle folder:', e && e.message ? e.message : e); }
             } else {
               targetFolder = rootFolder.createFolder(folderName);
             }
@@ -277,7 +277,7 @@ var DriveServiceModule = (function () {
 
           try {
             SheetRepoModule.deleteRow('document_files', pf.id);
-          } catch (delErr) {}
+          } catch (delErr) { console.warn('[DriveService] Failed to delete synced document_files row ' + pf.id + ':', delErr && delErr.message ? delErr.message : delErr); }
 
           syncedCount++;
         } catch (syncErr) {
@@ -321,7 +321,14 @@ var DriveServiceModule = (function () {
       }
     }
 
-    // Resilient Fallback: Save to document_files sheet
+    // Resilient Fallback: Save to document_files sheet ONLY if within Google Sheets' 50,000-char cell limit (F-27)
+    var MAX_SHEET_BASE64_CHARS = 45000;
+    if (String(base64Data).length > MAX_SHEET_BASE64_CHARS) {
+      throw new Error(
+        'STORAGE_LIMIT_EXCEEDED: Google Drive upload is unavailable and file exceeds the safe Google Sheets fallback limit (~33 KB). Please authorize/restore Drive access and retry.'
+      );
+    }
+
     var fileId = 'doc_file_' + Utilities.getUuid();
     var approxSize = Math.round(base64Data.length * 0.75);
 

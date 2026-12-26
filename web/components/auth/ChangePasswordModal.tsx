@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Modal, Form, Input, message } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import apiClient from '@/lib/api/client';
@@ -11,6 +12,7 @@ interface ChangePasswordModalProps {
 }
 
 export default function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps) {
+  const router = useRouter();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
 
@@ -27,7 +29,7 @@ export default function ChangePasswordModal({ open, onClose }: ChangePasswordMod
         form.resetFields();
         onClose();
         setTimeout(() => {
-          window.location.href = '/login';
+          router.push('/login');
         }, 1000);
       } else {
         message.error(response.data.message || 'Failed to update password');

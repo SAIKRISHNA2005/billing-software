@@ -222,18 +222,59 @@ var ReportingSyncModule = (function () {
     };
   }
 
+  function _assertValidReportEnquiryId(enquiryId) {
+    var trimmed = String(enquiryId || '').trim();
+    if (!trimmed) {
+      var mErr = new Error('VALIDATION_ERROR: Missing enquiryId for report sync.');
+      mErr.code = 'VALIDATION_ERROR';
+      throw mErr;
+    }
+    if (/^MOV-/i.test(trimmed)) {
+      var movErr = new Error('VALIDATION_ERROR: Movement ID "' + trimmed + '" cannot be written as _enquiryId in report workbooks (F-17 guard).');
+      movErr.code = 'VALIDATION_ERROR';
+      throw movErr;
+    }
+    return trimmed;
+  }
+
   function buildBillFieldMap(b) {
+    var subtotalVal;
+    var taxVal;
+    var totalVal;
+    var paidVal;
+    var outVal;
+    if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.computeBillTotals === 'function') {
+      var ct = FinanceUtils.computeBillTotals({
+        subtotal: b.subtotal,
+        taxAmount: b.taxAmount,
+        totalAmount: b.totalAmount,
+        paidAmount: b.paidAmount,
+      });
+      subtotalVal = ct.subtotal;
+      taxVal = ct.taxAmount;
+      totalVal = ct.totalAmount;
+      paidVal = ct.paidAmount;
+      outVal = (b.outstandingAmount !== undefined && b.outstandingAmount !== null && b.outstandingAmount !== '' && Number(b.outstandingAmount) >= 0 && Number(b.totalAmount || 0) === ct.totalAmount)
+        ? (Number(b.outstandingAmount) === 0 && ct.outstandingAmount > 0 ? ct.outstandingAmount : _toSafeRupees(b.outstandingAmount))
+        : ct.outstandingAmount;
+    } else {
+      totalVal = _toSafeRupees(b.totalAmount);
+      taxVal = _toSafeRupees(b.taxAmount);
+      subtotalVal = _toSafeRupees(b.subtotal) > 0 ? _toSafeRupees(b.subtotal) : Math.max(0, totalVal - taxVal);
+      paidVal = _toSafeRupees(b.paidAmount);
+      outVal = Math.max(0, totalVal - paidVal);
+    }
     return {
       'Bill Number': b.billNumber || b.id || '',
       'Company Name': b.companyName || '',
       'Client Name': b.clientName || '',
       'Billing Date': safeDateStr(b.billingDate),
       'Financial Year': b.financialYear || '',
-      'Subtotal': _toSafeRupees(b.subtotal),
-      'Tax Amount': _toSafeRupees(b.taxAmount),
-      'Total Amount': _toSafeRupees(b.totalAmount),
-      'Paid Amount': _toSafeRupees(b.paidAmount),
-      'Outstanding Amount': _toSafeRupees(b.outstandingAmount),
+      'Subtotal': subtotalVal,
+      'Tax Amount': taxVal,
+      'Total Amount': totalVal,
+      'Paid Amount': paidVal,
+      'Outstanding Amount': outVal,
       'Status': b.status || 'PROCESSED',
       'Processed At': safeDateStr(b.processedAt || b.createdAt),
       '_billId': String(b.id || b.billId || '')
@@ -344,8 +385,7 @@ var ReportingSyncModule = (function () {
    */
   function syncDailyRow(payload) {
     payload = payload || {};
-    var enquiryId = payload.id || payload.enquiryId;
-    if (!enquiryId) throw new Error('Missing enquiryId for Daily Report sync');
+    var enquiryId = _assertValidReportEnquiryId(payload.id || payload.enquiryId);
 
     return _withLockAndOptionalIdempotency('syncDailyRow', payload, function () {
       var ss = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
@@ -405,8 +445,7 @@ var ReportingSyncModule = (function () {
    */
   function syncClientRow(payload) {
     payload = payload || {};
-    var enquiryId = payload.id || payload.enquiryId;
-    if (!enquiryId) throw new Error('Missing enquiryId for Client Report sync');
+    var enquiryId = _assertValidReportEnquiryId(payload.id || payload.enquiryId);
 
     return _withLockAndOptionalIdempotency('syncClientRow', payload, function () {
       var ss = getSpreadsheet('COMPANY_REPORT_SPREADSHEET_ID', payload.companySpreadsheetId || payload.clientSpreadsheetId);
@@ -807,12 +846,163 @@ var ReportingSyncModule = (function () {
     };
   }
 
+  /**
+   * Read-only cross-workbook financial & relationship integrity checker (Phase 2A Workstream L).
+   * Never modifies any sheet or record.
+   */
+  function reconcileIntegrity(payload) {
+    payload = payload || {};
+    var issues = [];
+    var enquiries = SheetRepo.getAllRows('enquiries', true);
+    var activeEnqIds = {};
+    var allEnqIds = {};
+    enquiries.forEach(function (e) {
+      allEnqIds[String(e.id)] = e;
+      if (!e.deletedAt) activeEnqIds[String(e.id)] = e;
+    });
+
+    // 1. Master movements & loading_expenses relationship check
+    var movements = SheetRepo.getAllRows('movements', true);
+    var seenMovIds = {};
+    movements.forEach(function (m) {
+      var mid = String(m.id || '');
+      if (mid && seenMovIds[mid]) {
+        issues.push({ severity: 'CRITICAL', type: 'DUPLICATE_MOVEMENT_ID', entityId: mid, detail: 'Duplicate movement ID in Master movements sheet' });
+      }
+      seenMovIds[mid] = true;
+      if (!m.deletedAt && (!m.enquiryId || !activeEnqIds[String(m.enquiryId)])) {
+        issues.push({
+          severity: allEnqIds[String(m.enquiryId)] ? 'WARNING' : 'CRITICAL',
+          type: 'ORPHAN_MOVEMENT',
+          entityId: mid,
+          enquiryId: String(m.enquiryId || ''),
+          detail: allEnqIds[String(m.enquiryId)] ? 'Active movement references soft-deleted enquiry' : 'Movement references missing enquiry',
+        });
+      }
+    });
+
+    var loadingExps = SheetRepo.getAllRows('loading_expenses', true);
+    loadingExps.forEach(function (le) {
+      if (!le.deletedAt && le.enquiryId && !allEnqIds[String(le.enquiryId)]) {
+        issues.push({ severity: 'WARNING', type: 'ORPHAN_LOADING_EXPENSE', entityId: String(le.id), enquiryId: String(le.enquiryId), detail: 'Loading expense references missing enquiry' });
+      }
+    });
+
+    // 2. Master bills vs bill_items vs bill_payments financial invariant check
+    var bills = SheetRepo.getAllRows('bills', false);
+    var items = SheetRepo.getAllRows('bill_items', false);
+    var payments = SheetRepo.getAllRows('bill_payments', false);
+    var billMap = {};
+    bills.forEach(function (b) {
+      billMap[String(b.id)] = b;
+      if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.validateBillInvariants === 'function') {
+        var bItems = items.filter(function (it) { return String(it.billId) === String(b.id); });
+        var bPays = payments.filter(function (p) { return String(p.billId) === String(b.id); });
+        var inv = FinanceUtils.validateBillInvariants(b, bItems, bPays);
+        if (!inv.valid) {
+          issues.push({
+            severity: 'CRITICAL',
+            type: 'BILL_INVARIANT_MISMATCH',
+            entityId: String(b.id),
+            billNumber: String(b.billNumber || ''),
+            mismatches: inv.mismatches,
+          });
+        }
+        if (b.status === 'PROCESSED' && (b.outstandingAmount === undefined || b.outstandingAmount === '')) {
+          issues.push({
+            severity: 'WARNING',
+            type: 'BLANK_OUTSTANDING_AMOUNT',
+            entityId: String(b.id),
+            billNumber: String(b.billNumber || ''),
+            expected: inv.expected.outstandingAmount,
+          });
+        }
+      }
+    });
+
+    // 3. Optional cross-workbook checks (only if report spreadsheets accessible/configured)
+    try {
+      var dailySS = getSpreadsheet('DAILY_REPORT_SPREADSHEET_ID', payload.dailySpreadsheetId);
+      var dailySh = dailySS.getSheetByName('Daily Report');
+      if (dailySh && dailySh.getLastRow() > 1) {
+        var dMap = buildHeaderMap(dailySh);
+        if (dMap.colByName['_enquiryId']) {
+          var dIds = dailySh.getRange(2, dMap.colByName['_enquiryId'], dailySh.getLastRow() - 1, 1).getValues();
+          var seenDaily = {};
+          for (var di = 0; di < dIds.length; di++) {
+            var did = String(dIds[di][0] || '').trim();
+            var rowNum = di + 2;
+            if (/^MOV-/i.test(did)) {
+              issues.push({ severity: 'CRITICAL', type: 'DAILY_ORPHAN_MOV_ROW', entityId: did, row: rowNum, detail: 'Daily Report row keyed by MOV-* instead of ENQ-* (F-17 pattern)' });
+            } else if (did && !activeEnqIds[did]) {
+              issues.push({ severity: 'WARNING', type: 'DAILY_STALE_OR_ORPHAN_ROW', entityId: did, row: rowNum, detail: 'Daily Report row not active in Master enquiries' });
+            }
+            if (did && seenDaily[did]) {
+              issues.push({ severity: 'CRITICAL', type: 'DAILY_DUPLICATE_ROW', entityId: did, row: rowNum });
+            }
+            seenDaily[did] = true;
+          }
+        }
+      }
+    } catch (dailyErr) {
+      issues.push({ severity: 'WARNING', type: 'DAILY_CHECK_SKIPPED', detail: dailyErr && dailyErr.message ? dailyErr.message : String(dailyErr) });
+    }
+
+    try {
+      var billsSS = getSpreadsheet('PROCESSED_BILLS_SPREADSHEET_ID', payload.processedBillsSpreadsheetId);
+      var pbSh = billsSS.getSheetByName('Processed Bills');
+      if (pbSh && pbSh.getLastRow() > 1) {
+        var pMap = buildHeaderMap(pbSh);
+        var pVals = pbSh.getRange(2, 1, pbSh.getLastRow() - 1, pMap.totalCols).getValues();
+        for (var pi = 0; pi < pVals.length; pi++) {
+          var rowArr = pVals[pi];
+          var pbId = pMap.colByName['_billId'] ? String(rowArr[pMap.colByName['_billId'] - 1] || '').trim() : '';
+          var mBill = billMap[pbId];
+          if (!mBill) {
+            issues.push({ severity: 'WARNING', type: 'PB_ORPHAN_ROW', entityId: pbId, row: pi + 2 });
+            continue;
+          }
+          var pbSub = _toSafeRupees(pMap.colByName['Subtotal'] ? rowArr[pMap.colByName['Subtotal'] - 1] : 0);
+          var pbTax = _toSafeRupees(pMap.colByName['Tax Amount'] ? rowArr[pMap.colByName['Tax Amount'] - 1] : 0);
+          var pbTot = _toSafeRupees(pMap.colByName['Total Amount'] ? rowArr[pMap.colByName['Total Amount'] - 1] : 0);
+          var pbOut = _toSafeRupees(pMap.colByName['Outstanding Amount'] ? rowArr[pMap.colByName['Outstanding Amount'] - 1] : 0);
+          var mTot = _toSafeRupees(mBill.totalAmount);
+          var mPaid = _toSafeRupees(mBill.paidAmount);
+          var expOut = Math.max(0, mTot - mPaid);
+          if (Math.abs(pbTot - mTot) > 0.01) {
+            issues.push({ severity: 'CRITICAL', type: 'PB_TOTAL_DRIFT', entityId: pbId, billNumber: mBill.billNumber, expected: mTot, actual: pbTot, taxAmount: pbTax });
+          }
+          if (pbSub === 0 && mTot > 0) {
+            issues.push({ severity: 'WARNING', type: 'PB_ZERO_SUBTOTAL', entityId: pbId, billNumber: mBill.billNumber, expected: mTot, actual: pbSub });
+          }
+          if (Math.abs(pbOut - expOut) > 0.01) {
+            issues.push({ severity: 'WARNING', type: 'PB_OUTSTANDING_DRIFT', entityId: pbId, billNumber: mBill.billNumber, expected: expOut, actual: pbOut });
+          }
+        }
+      }
+    } catch (pbErr) {
+      issues.push({ severity: 'WARNING', type: 'PB_CHECK_SKIPPED', detail: pbErr && pbErr.message ? pbErr.message : String(pbErr) });
+    }
+
+    var criticalCount = issues.filter(function (x) { return x.severity === 'CRITICAL'; }).length;
+    var warningCount = issues.filter(function (x) { return x.severity === 'WARNING'; }).length;
+    return {
+      ok: criticalCount === 0,
+      checkedAt: new Date().toISOString(),
+      criticalCount: criticalCount,
+      warningCount: warningCount,
+      totalIssues: issues.length,
+      issues: issues,
+    };
+  }
+
   return {
     DAILY_HEADERS: DAILY_HEADERS,
     PROCESSED_BILLS_HEADERS: PROCESSED_BILLS_HEADERS,
     buildHeaderMap: buildHeaderMap,
     validateRequiredHeaders: validateRequiredHeaders,
     inspectSchemas: inspectSchemas,
+    reconcileIntegrity: reconcileIntegrity,
     syncDailyRow: syncDailyRow,
     deleteDailyRow: deleteDailyRow,
     syncClientRow: syncClientRow,

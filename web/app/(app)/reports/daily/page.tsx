@@ -988,9 +988,7 @@ export default function DailyReportPage() {
           <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Billing</span>}
-              value={report?.totalBilling || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(report?.totalBilling || 0)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -999,9 +997,7 @@ export default function DailyReportPage() {
           <Card loading={loading} className="spt-kpi-card spt-kpi-red" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Expenses</span>}
-              value={report?.totalExpenses || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(report?.totalExpenses || 0)}
               valueStyle={{ color: isDark ? '#F87171' : '#A8473C', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

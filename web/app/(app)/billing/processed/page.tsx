@@ -145,7 +145,8 @@ export default function ProcessedBillsPage() {
   };
 
   useEffect(() => {
-    fetchBills(1);
+    const t = setTimeout(() => { void fetchBills(1); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken, SESSION_COOKIE_NAME } from '@/lib/server/session';
+import { parseJsonObject } from '@/lib/server/validation';
 
 const ChangePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
@@ -9,7 +10,7 @@ const ChangePasswordSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const token = getSessionToken();
+  const token = await getSessionToken();
 
   if (!token) {
     return NextResponse.json(
@@ -24,7 +25,11 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const __parsed_body = await parseJsonObject(req);
+    if (!__parsed_body.ok) {
+      return NextResponse.json(__parsed_body.body, { status: __parsed_body.status });
+    }
+    const body = __parsed_body.data;
     const parseResult = ChangePasswordSchema.safeParse(body);
 
     if (!parseResult.success) {
@@ -32,8 +37,8 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           data: null,
-          message: parseResult.error.errors[0]?.message || 'Invalid input',
-          errors: parseResult.error.errors,
+          message: parseResult.error.issues[0]?.message || 'Invalid input',
+          errors: parseResult.error.issues,
         },
         { status: 400 }
       );

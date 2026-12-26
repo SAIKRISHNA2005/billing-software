@@ -33,7 +33,8 @@ export default function CompanyProfilePage() {
   };
 
   useEffect(() => {
-    fetchSettings();
+    const t = setTimeout(() => { void fetchSettings(); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

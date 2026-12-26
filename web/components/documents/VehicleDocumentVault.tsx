@@ -116,9 +116,9 @@ export const VehicleDocumentVault: React.FC<VehicleDocumentVaultProps> = ({
   }, [vehicleId]);
 
   useEffect(() => {
-    if (open) {
-      fetchDocuments();
-    }
+    if (!open) return;
+    const t = setTimeout(() => { void fetchDocuments(); }, 0);
+    return () => clearTimeout(t);
   }, [open, fetchDocuments]);
 
   // Sync pending documents with Google Drive

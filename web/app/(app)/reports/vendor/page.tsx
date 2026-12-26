@@ -48,37 +48,18 @@ import { checkOverpayment } from '@/lib/utils/vendorHelper';
 import { GenericMasterManager } from '@/components/master/GenericMasterManager';
 import { vendorColumns, vendorFields, VendorRecord } from '@/components/master/masterConfig';
 import { useTheme } from '@/components/providers/ThemeContext';
+import { formatCurrencyINR } from '@/lib/utils/format';
+import {
+  normalizeVendorReportResponse,
+  NormalizedVendorReportRow,
+  NormalizedVendorReportTotals,
+} from '@/lib/utils/vendorReport';
 
 const { Title, Text, Paragraph } = Typography;
 const { RangePicker } = DatePicker;
 
-export interface VendorReportRow {
-  vendorId: string;
-  vendorName: string;
-  vehiclesCount: number;
-  tripsCount: number;
-  advance: number;
-  diesel: number;
-  halting: number;
-  extraAdvance: number;
-  bonus: number;
-  totalAmount: number;
-  paid: number;
-  pending: number;
-}
-
-export interface VendorReportTotals {
-  vehiclesCount: number;
-  tripsCount: number;
-  advance: number;
-  diesel: number;
-  halting: number;
-  extraAdvance: number;
-  bonus: number;
-  totalAmount: number;
-  paid: number;
-  pending: number;
-}
+export type VendorReportRow = NormalizedVendorReportRow;
+export type VendorReportTotals = NormalizedVendorReportTotals;
 
 export interface VendorPaymentItem {
   id: string;
@@ -131,8 +112,9 @@ export default function ConsolidatedVendorReportPage() {
 
       const res = await axios.get('/api/vendors/report', { params });
       if (res.data.success && res.data.data) {
-        setRows(res.data.data.rows || []);
-        setGrandTotals(res.data.data.grandTotals || null);
+        const normalized = normalizeVendorReportResponse(res.data.data);
+        setRows(normalized.rows);
+        setGrandTotals(normalized.grandTotal);
       } else {
         message.error(res.data.message || 'Failed to generate vendor report');
       }
@@ -144,7 +126,8 @@ export default function ConsolidatedVendorReportPage() {
   }, [vendorFilter, companyFilter, clientFilter, loadingTypeFilter, dateRange]);
 
   useEffect(() => {
-    fetchReport();
+    const t = setTimeout(() => { void fetchReport(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchReport]);
 
   // ==========================================
@@ -206,9 +189,9 @@ export default function ConsolidatedVendorReportPage() {
   }, [paymentPage, paymentPageSize, paymentSearch, paymentVendorFilter, paymentModeFilter, paymentDateRange]);
 
   useEffect(() => {
-    if (activeTab === 'payments') {
-      fetchPayments();
-    }
+    if (activeTab !== 'payments') return;
+    const t = setTimeout(() => { void fetchPayments(); }, 0);
+    return () => clearTimeout(t);
   }, [activeTab, fetchPayments]);
 
   const handleVendorSelect = async (vId: string) => {
@@ -394,8 +377,8 @@ export default function ConsolidatedVendorReportPage() {
 
     const csvRows = rows.map((r) => [
       `"${r.vendorName.replace(/"/g, '""')}"`,
-      r.vehiclesCount || 0,
-      r.tripsCount || 0,
+      r.vehicleCount || 0,
+      r.tripCount || 0,
       r.advance || 0,
       r.diesel || 0,
       r.halting || 0,
@@ -409,8 +392,8 @@ export default function ConsolidatedVendorReportPage() {
     if (grandTotals) {
       csvRows.push([
         '"GRAND TOTAL"',
-        grandTotals.vehiclesCount || 0,
-        grandTotals.tripsCount || 0,
+        grandTotals.vehicleCount || 0,
+        grandTotals.tripCount || 0,
         grandTotals.advance || 0,
         grandTotals.diesel || 0,
         grandTotals.halting || 0,
@@ -449,8 +432,8 @@ export default function ConsolidatedVendorReportPage() {
     },
     {
       title: 'Vehicles',
-      dataIndex: 'vehiclesCount',
-      key: 'vehiclesCount',
+      dataIndex: 'vehicleCount',
+      key: 'vehicleCount',
       align: 'center',
       width: 90,
       render: (count: number) => (
@@ -467,8 +450,8 @@ export default function ConsolidatedVendorReportPage() {
     },
     {
       title: 'Trips',
-      dataIndex: 'tripsCount',
-      key: 'tripsCount',
+      dataIndex: 'tripCount',
+      key: 'tripCount',
       align: 'center',
       width: 80,
       render: (trips: number) => <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{trips || 0}</Text>,
@@ -498,7 +481,11 @@ export default function ConsolidatedVendorReportPage() {
       render: (v: number) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>₹{Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>,
     },
     {
-      title: 'Extra Adv',
+      title: (
+        <Tooltip title="Shared enquiry field (extraAdvance): included in Vendor Trip Payable (Rule D7) and pre-filled on auto-draft Customer Bills (Option B).">
+          <span>Extra Adv</span>
+        </Tooltip>
+      ),
       dataIndex: 'extraAdvance',
       key: 'extraAdvance',
       align: 'right',
@@ -742,9 +729,7 @@ export default function ConsolidatedVendorReportPage() {
           <Card className="spt-kpi-card spt-kpi-steel" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Grand Total Payable</span>}
-              value={grandTotals?.totalAmount || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(grandTotals?.totalAmount || 0)}
               valueStyle={{ color: '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -753,9 +738,7 @@ export default function ConsolidatedVendorReportPage() {
           <Card className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Grand Total Paid</span>}
-              value={grandTotals?.paid || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(grandTotals?.paid || 0)}
               valueStyle={{ color: '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -763,10 +746,8 @@ export default function ConsolidatedVendorReportPage() {
         <Col xs={24} sm={12} md={6}>
           <Card className={`spt-kpi-card ${(grandTotals?.pending || 0) > 0 ? 'spt-kpi-amber' : 'spt-kpi-green'}`} size="small">
             <Statistic
-              title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Grand Total Pending</span>}
-              value={grandTotals?.pending || 0}
-              precision={2}
-              prefix="₹"
+              title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Net Vendor Pending</span>}
+              value={formatCurrencyINR(grandTotals?.pending || 0)}
               valueStyle={{ color: (grandTotals?.pending || 0) > 0 ? '#C58A2A' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -775,7 +756,7 @@ export default function ConsolidatedVendorReportPage() {
           <Card className="spt-kpi-card spt-kpi-teal" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Trips / Vendors</span>}
-              value={`${grandTotals?.tripsCount || 0} trips / ${rows.length} vendors`}
+              value={`${grandTotals?.tripCount || 0} ${grandTotals?.tripCount === 1 ? 'trip' : 'trips'} / ${rows.length} ${rows.length === 1 ? 'vendor' : 'vendors'}`}
               valueStyle={{ fontSize: 16, fontWeight: 700, color: '#2F6F73', fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -890,10 +871,10 @@ export default function ConsolidatedVendorReportPage() {
                               <Text strong>GRAND TOTAL ({rows.length} Vendors)</Text>
                             </Table.Summary.Cell>
                             <Table.Summary.Cell index={1} align="center">
-                              <Tag color="blue">{grandTotals.vehiclesCount}</Tag>
+                              <Tag color="blue">{grandTotals.vehicleCount}</Tag>
                             </Table.Summary.Cell>
                             <Table.Summary.Cell index={2} align="center">
-                              <Text strong>{grandTotals.tripsCount}</Text>
+                              <Text strong>{grandTotals.tripCount}</Text>
                             </Table.Summary.Cell>
                             <Table.Summary.Cell index={3} align="right">
                               <Text strong>₹{grandTotals.advance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</Text>

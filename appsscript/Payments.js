@@ -13,34 +13,30 @@ const PaymentsModule = (function () {
 
     const allPayments = SheetRepo.getAllRows('bill_payments');
     const billPayments = allPayments.filter(function (p) {
-      return String(p.billId) === String(billId);
+      return String(p.billId) === String(billId) && !p.deletedAt;
     });
 
-    const totalPaidPaise = billPayments.reduce(function (sum, p) {
-      return FinanceUtils.addPaise(sum, FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false }));
-    }, 0);
-
-    const billTotalPaise = FinanceUtils.parseOptionalStoredToPaise(bill.totalAmount, { allowNegative: false });
-    const pendingPaise = Math.max(0, FinanceUtils.subPaise(billTotalPaise, totalPaidPaise));
-
-    let status = 'UNPAID';
-    if (totalPaidPaise >= billTotalPaise && billTotalPaise > 0) {
-      status = 'PAID';
-    } else if (totalPaidPaise > 0) {
-      status = 'PARTIAL';
-    }
-
-    const totalPaid = FinanceUtils.paiseToRupeesNumber(totalPaidPaise);
-    const pendingAmount = FinanceUtils.paiseToRupeesNumber(pendingPaise);
+    const totals = FinanceUtils.computeBillTotals({
+      totalAmount: bill.totalAmount,
+      taxAmount: bill.taxAmount,
+      subtotal: bill.subtotal,
+      payments: billPayments,
+    });
 
     SheetRepo.updateRow('bills', billId, {
-      paidAmount: totalPaid,
-      pendingAmount: pendingAmount,
-      paymentStatus: status,
+      paidAmount: totals.paidAmount,
+      pendingAmount: totals.pendingAmount,
+      outstandingAmount: totals.outstandingAmount,
+      paymentStatus: totals.paymentStatus,
       updatedAt: new Date().toISOString(),
     });
 
-    return { totalPaid, pendingAmount, status };
+    return {
+      totalPaid: totals.paidAmount,
+      pendingAmount: totals.pendingAmount,
+      outstandingAmount: totals.outstandingAmount,
+      status: totals.paymentStatus,
+    };
   }
 
   /**
@@ -52,6 +48,28 @@ const PaymentsModule = (function () {
     }
 
     let payments = SheetRepo.getAllRows('bill_payments');
+    const allClients = SheetRepo.getAllRows('clients', true) || [];
+    const clientNameMap = {};
+    allClients.forEach(function (c) {
+      if (c && c.id && c.name) clientNameMap[String(c.id)] = String(c.name);
+    });
+    const allBills = SheetRepo.getAllRows('bills', true) || [];
+    const billClientMap = {};
+    allBills.forEach(function (b) {
+      if (b && b.id) billClientMap[String(b.id)] = { clientId: b.clientId || '', clientName: b.clientName || clientNameMap[String(b.clientId)] || '' };
+    });
+
+    payments = payments.map(function (p) {
+      const existingName = p.clientName ? String(p.clientName).trim() : '';
+      if (existingName) return p;
+      const bMeta = p.billId ? billClientMap[String(p.billId)] : null;
+      const resolvedId = p.clientId || (bMeta ? bMeta.clientId : '');
+      const resolvedName = clientNameMap[String(resolvedId)] || (bMeta ? bMeta.clientName : '') || '';
+      return Object.assign({}, p, {
+        clientId: resolvedId,
+        clientName: resolvedName,
+      });
+    });
 
     if (payload) {
       if (payload.billId) {
@@ -131,12 +149,19 @@ const PaymentsModule = (function () {
         paymentId = 'BPAY-' + String(nextSeq).padStart(4, '0');
       }
 
+      let resolvedClientName = bill.clientName || payload.clientName || '';
+      if (!resolvedClientName && (bill.clientId || payload.clientId)) {
+        const clientRow = SheetRepo.getRowById('clients', bill.clientId || payload.clientId);
+        if (clientRow && clientRow.name) {
+          resolvedClientName = String(clientRow.name);
+        }
+      }
       const paymentRow = {
         id: paymentId,
         billId: payload.billId,
         billNumber: bill.billNumber || '',
         clientId: bill.clientId || payload.clientId || '',
-        clientName: bill.clientName || payload.clientName || '',
+        clientName: resolvedClientName,
         paymentDate: payload.paymentDate || now.split('T')[0],
         amount: newAmount,
         paymentMode: payload.paymentMode || 'BANK_TRANSFER',

@@ -904,7 +904,7 @@ const EnquiryModule = {
       if (Array.isArray(e.customCharges)) {
         parsedCustomCharges = e.customCharges;
       } else if (typeof e.customCharges === 'string' && e.customCharges.trim().startsWith('[')) {
-        try { parsedCustomCharges = JSON.parse(e.customCharges); } catch (err) {}
+        try { parsedCustomCharges = JSON.parse(e.customCharges); } catch (err) { console.warn('[EnquiryModule] Invalid customCharges JSON on enquiry ' + e.id + ':', err && err.message ? err.message : err); }
       }
       return {
         ...e,
@@ -1018,18 +1018,18 @@ const EnquiryModule = {
     if (Array.isArray(enquiry.customCharges)) {
       parsedCustomCharges = enquiry.customCharges;
     } else if (typeof enquiry.customCharges === 'string' && enquiry.customCharges.trim().startsWith('[')) {
-      try { parsedCustomCharges = JSON.parse(enquiry.customCharges); } catch (err) {}
+      try { parsedCustomCharges = JSON.parse(enquiry.customCharges); } catch (err) { console.warn('[EnquiryModule] Invalid customCharges JSON on enquiry ' + enquiry.id + ':', err && err.message ? err.message : err); }
     }
     let parsedContainers = [];
     if (Array.isArray(enquiry.containers)) {
       parsedContainers = enquiry.containers;
     } else if (typeof enquiry.containers === 'string' && enquiry.containers.trim().startsWith('[')) {
-      try { parsedContainers = JSON.parse(enquiry.containers); } catch (err) {}
+      try { parsedContainers = JSON.parse(enquiry.containers); } catch (err) { console.warn('[EnquiryModule] Invalid containers JSON on enquiry ' + enquiry.id + ':', err && err.message ? err.message : err); }
     } else if (typeof enquiry.comments === 'string') {
       const match = enquiry.comments.match(/<!--CONTAINERS:([\s\S]*?)-->/) ||
                     enquiry.comments.match(/\[CONTAINERS\]:\s*(\[[\s\S]*?\])/);
       if (match && match[1]) {
-        try { parsedContainers = JSON.parse(match[1]); } catch (err) {}
+        try { parsedContainers = JSON.parse(match[1]); } catch (err) { console.warn('[EnquiryModule] Invalid container comment metadata on enquiry ' + enquiry.id + ':', err && err.message ? err.message : err); }
       }
     }
     const resolvedEnquiry = Object.assign({}, enquiry, {
@@ -1168,6 +1168,12 @@ const EnquiryModule = {
     const session = requireSession(sessionToken);
     if (!enquiryId) throw new Error('Enquiry ID is required.');
     if (!movementData) throw new Error('Movement data is required.');
+
+    // Validate parent enquiry exists and is active (F-17 relationship protection)
+    const parentEnquiry = SheetRepo.getRowById('enquiries', enquiryId);
+    if (!parentEnquiry || parentEnquiry.deletedAt) {
+      throw new Error('Cannot update movement: Parent enquiry "' + enquiryId + '" does not exist or is deleted.');
+    }
 
     const allMovements = SheetRepo.getAllRows('movements', true);
     const currentMov = allMovements.find((m) => m.enquiryId === enquiryId);
@@ -1362,7 +1368,7 @@ const EnquiryModule = {
             }
           }
         });
-      } catch (e) {}
+      } catch (e) { console.warn('[EnquiryModule] Fallback scanning existing invoice numbers failed:', e && e.message ? e.message : e); }
       nextInvNum = maxExisting + 1;
     }
 

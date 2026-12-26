@@ -1,0 +1,414 @@
+import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const RC = path.resolve(process.cwd(), '..');
+
+function loadGasFile(relPath: string, globals: Record<string, any> = {}, exportExpr?: string) {
+  const src = fs.readFileSync(path.join(RC, relPath), 'utf8');
+  const sandbox: Record<string, any> = {
+    console: { warn: vi.fn(), error: vi.fn(), log: vi.fn() },
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Array,
+    Object,
+    RegExp,
+    Error,
+    isNaN,
+    parseInt,
+    parseFloat,
+    module: { exports: {} },
+    exports: {},
+    ...globals,
+  };
+  vm.createContext(sandbox);
+  const code = exportExpr ? `${src}\n;__exported = (${exportExpr});` : src;
+  vm.runInContext(code, sandbox, { filename: relPath });
+  return exportExpr ? sandbox.__exported : sandbox;
+}
+
+function createFakeSheet(headers: string[], initialRows: any[][]) {
+  const data = [headers.slice(), ...initialRows.map((r) => r.slice())];
+  return {
+    _data: data,
+    getLastRow: () => data.length,
+    getLastColumn: () => (data[0] ? data[0].length : 0),
+    getRange: (row: number, col: number, numRows = 1, numCols = 1) => ({
+      getValues: () =>
+        Array.from({ length: numRows }, (_, rIdx) =>
+          Array.from({ length: numCols }, (_, cIdx) => {
+            const r = data[row - 1 + rIdx];
+            return r ? r[col - 1 + cIdx] : '';
+          })
+        ),
+      setValue: (val: any) => {
+        if (!data[row - 1]) data[row - 1] = [];
+        data[row - 1][col - 1] = val;
+      },
+    }),
+    deleteRow: (rowNum: number) => {
+      data.splice(rowNum - 1, 1);
+    },
+  };
+}
+
+describe('Final Remediation — Option B Advance Accounting Semantics', () => {
+  it('preserves VendorFinance D7 payable calculation (advanceAmount + extraAdvance + diesel + halting + bonus)', () => {
+    const fin = loadGasFile('appsscript/Finance.js');
+    const vf = loadGasFile('appsscript/VendorFinance.js', {
+      FinanceUtils: fin.FinanceUtils,
+    }, 'VendorFinance');
+    const payable = vf.computeVendorPayable({
+      advanceAmount: 5000,
+      extraAdvance: 1500,
+      dieselAmount: 3000,
+      haltingAmount: 1000,
+      bonus: 500,
+    });
+    expect(payable.totalPayable).toBe(11000);
+    expect(payable.balance).toBe(11000);
+  });
+
+  it('preserves Billing.js auto-draft customer deduction wording and adds Option B UI disclosures', () => {
+    const billingSrc = fs.readFileSync(path.join(RC, 'appsscript/Billing.js'), 'utf8');
+    expect(billingSrc).toContain('Less: Advance Received');
+
+    const enqFormSrc = fs.readFileSync(path.join(RC, 'web/components/enquiry/EnquiryForm.tsx'), 'utf8');
+    expect(enqFormSrc).toContain('Option B');
+    expect(enqFormSrc).toContain('Advance (Vendor / Bill Draft)');
+
+    const billCreateSrc = fs.readFileSync(path.join(RC, 'web/app/(app)/billing/create/page.tsx'), 'utf8');
+    expect(billCreateSrc).toContain('Option B accounting semantics');
+  });
+});
+
+describe('Final Remediation — users.role Non-Destructive Migration Preparation', () => {
+  it('defaults to dry-run, preserves explicit roles, and never assumes admin privileges', () => {
+    const sheet = createFakeSheet(
+      ['name', 'role', 'id', 'email', 'updatedAt'],
+      [
+        ['Alice', '', 'USR-001', 'admin@tms.local', ''],
+        ['Bob', '', 'USR-002', 'bob@tms.local', ''],
+        ['Carol', 'admin', 'USR-003', 'carol@tms.local', ''],
+        ['Dave', 'operator', 'USR-004', 'dave@tms.local', ''],
+      ]
+    );
+    const sessionMod = loadGasFile('appsscript/Session.js', {
+      SheetRepo: {
+        getSheet: () => sheet,
+        insertRow: () => ({ id: 'aud-1' }),
+        withScriptLock: (_name: string, fn: () => any) => fn(),
+      },
+    }, 'SessionModule');
+
+    // Without explicit adminUserIds, USR-001 (even with admin@tms.local!) is NOT escalated to admin
+    const dryPlan = sessionMod.applyUsersRoleBackfill({});
+    expect(dryPlan.dryRun).toBe(true);
+    expect(dryPlan.alreadySetCount).toBe(2);
+    expect(dryPlan.wouldUpdateCount).toBe(2);
+    expect(dryPlan.updates.find((u: any) => u.userId === 'USR-001')?.proposedRole).toBe('operator');
+    expect(sheet._data[1][1]).toBe(''); // untouched in dry-run
+
+    // Explicit adminUserIds grants admin only to listed ID and preserves Carol/Dave
+    const applied = sessionMod.applyUsersRoleBackfill({
+      dryRun: false,
+      adminUserIds: ['USR-001'],
+      actorUserId: 'USR-ADMIN',
+    });
+    expect(applied.dryRun).toBe(false);
+    expect(applied.updatedCount).toBe(2);
+    expect(sheet._data[1][1]).toBe('admin');
+    expect(sheet._data[2][1]).toBe('operator');
+    expect(sheet._data[3][1]).toBe('admin');
+    expect(sheet._data[4][1]).toBe('operator');
+
+    // Consistent second run is idempotent (0 updates)
+    const second = sessionMod.applyUsersRoleBackfill({
+      dryRun: false,
+      adminUserIds: ['USR-001'],
+      actorUserId: 'USR-ADMIN',
+    });
+    expect(second.updatedCount).toBe(0);
+    // Conflicting privilege request fails closed
+    expect(() =>
+      sessionMod.applyUsersRoleBackfill({
+        dryRun: false,
+        adminUserIds: ['USR-002'],
+        actorUserId: 'USR-ADMIN',
+      })
+    ).toThrow(/VALIDATION_ERROR: Conflicting role assignments/);
+    expect(sheet._data[2][1]).toBe('operator');
+  });
+
+  it('throws SCHEMA_ERROR when role column is missing', () => {
+    const sheet = createFakeSheet(['id', 'email'], [['USR-001', 'a@b.com']]);
+    const sessionMod = loadGasFile('appsscript/Session.js', {
+      SheetRepo: {
+        getSheet: () => sheet,
+        withScriptLock: (_n: string, fn: () => any) => fn(),
+      },
+    }, 'SessionModule');
+    expect(() => sessionMod.planUsersRoleBackfill({})).toThrow(/SCHEMA_ERROR/);
+  });
+});
+
+describe('Final Remediation — Session Pruning & Admin Wiring', () => {
+  it('prunes only expired sessions using header-resolved column order and is idempotent', () => {
+    const now = Date.now();
+    const past = new Date(now - 60_000).toISOString();
+    const future = new Date(now + 600_000).toISOString();
+    const sheet = createFakeSheet(
+      ['userId', 'expiresAt', 'token'],
+      [
+        ['U1', past, 'T-EXP-1'],
+        ['U2', future, 'T-LIVE'],
+        ['U3', past, 'T-EXP-2'],
+        ['U4', 'not-a-date', 'T-INVALID'],
+      ]
+    );
+    const sessionMod = loadGasFile('appsscript/Session.js', {
+      SheetRepo: {
+        getSheet: () => sheet,
+        withScriptLock: (_n: string, fn: () => any) => fn(),
+      },
+    }, 'SessionModule');
+
+    const first = sessionMod.pruneExpiredSessions();
+    expect(first.prunedCount).toBe(2);
+    expect(sheet._data.slice(1).map((r) => r[2])).toEqual(['T-LIVE', 'T-INVALID']);
+
+    const second = sessionMod.pruneExpiredSessions();
+    expect(second.prunedCount).toBe(0);
+  });
+
+  it('wires sessions.pruneExpired and users.roleBackfill as admin-only in Code.js', () => {
+    const codeSrc = fs.readFileSync(path.join(RC, 'appsscript/Code.js'), 'utf8');
+    expect(codeSrc).toMatch(/'sessions\.pruneExpired'[\s\S]{0,120}requireRole\(sessionToken, 'admin'\)/);
+    expect(codeSrc).toMatch(/'users\.roleBackfill'[\s\S]{0,120}requireRole\(sessionToken, 'admin'\)/);
+    expect(codeSrc).toContain('dryRun: true');
+  });
+});
+
+describe('Final Remediation — Backup Hardening, Drive Inventory & PDF Privacy', () => {
+  it('refuses accidental manifest overwrite when runId already exists and classifies permission errors', () => {
+    const backup = loadGasFile('appsscript/Backup.js').BackupModule;
+    const stagingScriptId = '1UUBQRlwODsmvadCu5aEPBtkh_pwHFZlbNOELl-XGdCJDzU2Af8cIEGKM';
+    const propMap: Record<string, string> = {
+      BACKUP_FOLDER_ID: 'STG_FOLDER_1',
+      SPREADSHEET_ID: 'STG_WB_MASTER',
+      DAILY_REPORT_SPREADSHEET_ID: 'STG_WB_DAILY',
+      COMPANY_REPORT_SPREADSHEET_ID: 'STG_WB_COMPANY',
+      PROCESSED_BILLS_SPREADSHEET_ID: 'STG_WB_BILLS',
+    };
+    const fakeFolder = {
+      getName: () => 'Backups',
+      getOwner: () => ({ getEmail: () => 'owner@example.com' }),
+      getSharingAccess: () => 'PRIVATE',
+      getSharingPermission: () => 'NONE',
+      getEditors: () => [],
+      getViewers: () => [],
+      getFilesByName: (name: string) => ({
+        hasNext: () => name === 'TMS_STAGING_MANIFEST_BK-COLLIDE.json',
+      }),
+      createFile: vi.fn(() => ({ getId: () => 'FAIL_MF_1' })),
+    };
+
+    const deps = {
+      scriptId: stagingScriptId,
+      propertiesService: {
+        getScriptProperties: () => ({
+          getProperty: (k: string) => propMap[k] || null,
+          setProperty: (k: string, v: string) => { propMap[k] = v; },
+          deleteProperty: (k: string) => { delete propMap[k]; },
+        }),
+      },
+      lockService: {
+        getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }),
+      },
+      driveApp: {
+        getFolderById: () => fakeFolder,
+      },
+      mailApp: null,
+      utilities: { getUuid: () => '12345678-abcd' },
+    };
+
+    expect(() =>
+      backup.runFourWorkbookBackup({ runId: 'BK-COLLIDE' }, deps)
+    ).toThrow(/BACKUP_RUN_ID_EXISTS/);
+
+    // Verify MailApp-unavailable failure notification degrades gracefully
+    const notify = backup.sendFailureNotification('Test', 'Body', deps);
+    expect(notify.sent).toBe(false);
+    expect(notify.error).toContain('MailApp unavailable');
+
+    // Verify Production IDs remain blocked on staging backup guard
+    expect(() =>
+      backup.assertBackupAuthorized({ folderId: '1PWa8XzQMOoEYzsn5yDcMk92rTHSlGvd9' }, deps)
+    ).toThrow(/BACKUP_DISABLED_FOR_THIS_PROJECT/);
+  });
+
+  it('snapshots Drive documents inventory read-only with cap/truncation and handles missing config', () => {
+    const backup = loadGasFile('appsscript/Backup.js').BackupModule;
+    const unconf = backup.snapshotDriveDocumentsInventory({}, {
+      propertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
+    });
+    expect(unconf.included).toBe(false);
+
+    const makeFile = (id: string, name: string, size: number, trashed = false) => ({
+      getId: () => id,
+      getName: () => name,
+      getMimeType: () => 'application/pdf',
+      getSize: () => size,
+      getLastUpdated: () => new Date('2026-12-24T00:00:00Z'),
+      isTrashed: () => trashed,
+    });
+    const list = [
+      makeFile('F1', 'inv1.pdf', 100),
+      makeFile('F2', 'trash.pdf', 999, true),
+      makeFile('F3', 'inv2.pdf', 200),
+      makeFile('F4', 'inv3.pdf', 300),
+    ];
+    let idx = 0;
+    const inv = backup.snapshotDriveDocumentsInventory(
+      { documentsRootFolderId: 'ROOT_1', maxFiles: 2 },
+      {
+        driveApp: {
+          getFolderById: () => ({
+            getName: () => 'Docs',
+            getFiles: () => ({
+              hasNext: () => idx < list.length,
+              next: () => list[idx++],
+            }),
+            getFolders: () => ({ hasNext: () => false }),
+          }),
+        },
+      }
+    );
+    expect(inv.included).toBe(true);
+    expect(inv.fileCount).toBe(2);
+    expect(inv.totalBytes).toBe(300);
+    expect(inv.truncated).toBe(true);
+    expect(inv.files.some((f: any) => f.id === 'F2')).toBe(false);
+  });
+
+  it('keeps legacy Apps Script PDF.js generated files PRIVATE / NONE', () => {
+    const pdfSrc = fs.readFileSync(path.join(RC, 'appsscript/PDF.js'), 'utf8');
+    expect(pdfSrc).toContain('DriveApp.Access.PRIVATE, DriveApp.Permission.NONE');
+    expect(pdfSrc).not.toContain('DriveApp.Access.ANYONE_WITH_LINK');
+  });
+
+  it('resolves DOCUMENT_ROOT_FOLDER_ID canonically with DOCUMENTS_ROOT_FOLDER_ID fallback and deterministic validation', () => {
+    const backup = loadGasFile('appsscript/Backup.js').BackupModule;
+    const makeDeps = (propsMap: Record<string, string>, getFolderImpl?: (id: string) => unknown) => {
+      const seenIds: string[] = [];
+      return {
+        seenIds,
+        deps: {
+          propertiesService: {
+            getScriptProperties: () => ({
+              getProperty: (k: string) => propsMap[k] ?? null,
+            }),
+          },
+          driveApp: {
+            getFolderById: (id: string) => {
+              seenIds.push(id);
+              if (getFolderImpl) return getFolderImpl(id);
+              return {
+                getName: () => 'DocsRoot',
+                getFiles: () => ({ hasNext: () => false }),
+                getFolders: () => ({ hasNext: () => false }),
+              };
+            },
+          },
+        },
+      };
+    };
+
+    // 1. Singular key only (canonical)
+    const c1 = makeDeps({ DOCUMENT_ROOT_FOLDER_ID: 'SINGULAR_ROOT_123' });
+    const r1 = backup.snapshotDriveDocumentsInventory({}, c1.deps);
+    expect(r1.included).toBe(true);
+    expect(c1.seenIds).toEqual(['SINGULAR_ROOT_123']);
+
+    // 2. Plural key only (legacy fallback)
+    const c2 = makeDeps({ DOCUMENTS_ROOT_FOLDER_ID: 'PLURAL_ROOT_456' });
+    const r2 = backup.snapshotDriveDocumentsInventory({}, c2.deps);
+    expect(r2.included).toBe(true);
+    expect(c2.seenIds).toEqual(['PLURAL_ROOT_456']);
+
+    // 3. Both keys present -> deterministic canonical singular precedence
+    const c3 = makeDeps({
+      DOCUMENT_ROOT_FOLDER_ID: 'SINGULAR_WINS_1',
+      DOCUMENTS_ROOT_FOLDER_ID: 'PLURAL_FALLBACK_2',
+    });
+    const r3 = backup.snapshotDriveDocumentsInventory({}, c3.deps);
+    expect(r3.included).toBe(true);
+    expect(c3.seenIds).toEqual(['SINGULAR_WINS_1']);
+
+    // 4. Neither key present -> included: false cleanly
+    const c4 = makeDeps({});
+    const r4 = backup.snapshotDriveDocumentsInventory({}, c4.deps);
+    expect(r4.included).toBe(false);
+    expect(r4.reason).toContain('DOCUMENT_ROOT_FOLDER_ID');
+    expect(c4.seenIds).toEqual([]);
+
+    // 5. Invalid folder ID format -> fails closed without leaking the raw value
+    const c5 = makeDeps({ DOCUMENT_ROOT_FOLDER_ID: 'https://bad/id with spaces' });
+    expect(() => backup.snapshotDriveDocumentsInventory({}, c5.deps)).toThrow(/BACKUP_CONFIG_INVALID/);
+    try {
+      backup.snapshotDriveDocumentsInventory({}, c5.deps);
+    } catch (e) {
+      expect(String((e as Error).message)).not.toContain('https://bad/id');
+    }
+
+    // 6. Drive access failure / null folder -> BACKUP_STORAGE_OR_PERMISSION_ERROR without leaking raw ID or message
+    const c6 = makeDeps({ DOCUMENT_ROOT_FOLDER_ID: 'SECRET_FOLDER_999' }, () => {
+      throw new Error('denied for SECRET_FOLDER_999');
+    });
+    try {
+      backup.snapshotDriveDocumentsInventory({}, c6.deps);
+      throw new Error('expected throw');
+    } catch (e) {
+      const msg = String((e as Error).message);
+      expect(msg).toContain('BACKUP_STORAGE_OR_PERMISSION_ERROR');
+      expect(msg).not.toContain('SECRET_FOLDER_999');
+    }
+
+    const c6b = makeDeps({ DOCUMENT_ROOT_FOLDER_ID: 'MISSING_FOLDER_999' }, () => null);
+    expect(() => backup.snapshotDriveDocumentsInventory({}, c6b.deps)).toThrow(/BACKUP_STORAGE_OR_PERMISSION_ERROR/);
+  });
+
+  it('handles notification failure gracefully when MailApp.sendEmail throws without leaking errors', () => {
+    const backup = loadGasFile('appsscript/Backup.js').BackupModule;
+    const stagingScriptId = '1UUBQRlwODsmvadCu5aEPBtkh_pwHFZlbNOELl-XGdCJDzU2Af8cIEGKM';
+    const propMap: Record<string, string> = {
+      BACKUP_FOLDER_ID: 'STG_FOLDER_1',
+      SPREADSHEET_ID: 'STG_WB_MASTER',
+      DAILY_REPORT_SPREADSHEET_ID: 'STG_WB_DAILY',
+      COMPANY_REPORT_SPREADSHEET_ID: 'STG_WB_COMPANY',
+      PROCESSED_BILLS_SPREADSHEET_ID: 'STG_WB_BILLS',
+    };
+    const deps = {
+      scriptId: stagingScriptId,
+      propertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => propMap[k] || null }) },
+      mailApp: { sendEmail: () => { throw new Error('missing send_mail scope'); } },
+    };
+    const res = backup.sendFailureNotification('Subj', { ok: false }, deps);
+    expect(res.sent).toBe(false);
+    expect(res.error).toContain('missing send_mail scope');
+  });
+});
+
+describe('Final Remediation — Historical Financial & Orphan Prevention Consistency', () => {
+  it('unifies Billing.js listBills onto FinanceUtils.computeBillTotals and keeps deleted payments excluded', () => {
+    const billingSrc = fs.readFileSync(path.join(RC, 'appsscript/Billing.js'), 'utf8');
+    const listSlice = billingSrc.slice(billingSrc.indexOf('var allPaymentsForList'));
+    expect(listSlice).toContain('FinanceUtils.computeBillTotals');
+    expect(listSlice).toContain('!p.deletedAt');
+    expect(listSlice).toContain('outstandingAmount: ct.outstandingAmount');
+  });
+});

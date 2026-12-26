@@ -109,7 +109,10 @@ const ACTION_HANDLERS = {
   'vehicles.delete': function(payload, sessionToken) { return MasterDataModule.deleteVehicle(payload.id, sessionToken); },
   'vehicles.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vehicles', payload.id, sessionToken); },
   'vehicles.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('vehicles', payload, sessionToken); },
-  'vehicles.alerts': function(payload, sessionToken) { return MasterDataModule.getVehicleExpiryAlerts(); },
+  'vehicles.alerts': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return MasterDataModule.getVehicleExpiryAlerts();
+  },
 
   // Master Data Generic Actions: Drivers
   'drivers.list': function(payload, sessionToken) { return MasterDataModule.list('drivers', payload, sessionToken); },
@@ -269,21 +272,24 @@ const ACTION_HANDLERS = {
   'documents.rename': function(payload, sessionToken) { return DocumentServiceModule.renameDocument(payload.id || payload.documentId, payload.fileName || payload.newName, sessionToken); },
   'documents.folder': function(payload, sessionToken) { return DocumentServiceModule.getVehicleFolderUrl(payload.vehicleId || payload.entityId, sessionToken); },
   'documents.ensureFolder': function(payload, sessionToken) { return DocumentServiceModule.ensureVehicleFolder(payload.vehicleId || payload.entityId, sessionToken); },
-  'documents.auth': function(payload, sessionToken) { return { authorized: DriveServiceModule.isDriveAuthorized() }; },
+  'documents.auth': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return { authorized: DriveServiceModule.isDriveAuthorized() };
+  },
   'documents.sync': function(payload, sessionToken) { return DocumentServiceModule.syncPendingDocuments(sessionToken); },
 
   // Dashboard Module Actions (Phase 18)
-  'dashboard.summary': function(payload, sessionToken) { return DashboardModule.getDashboardSummary(payload); },
+  'dashboard.summary': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return DashboardModule.getDashboardSummary(payload);
+  },
 
-  // Trashbin Actions
-  'trashbin.list': function(payload, sessionToken) { return TrashbinModule.listTrash(payload, sessionToken); },
-  'trashbin.restore': function(payload, sessionToken) { return TrashbinModule.restore(payload.category, payload.id, sessionToken); },
+  // Trashbin Actions (single canonical registrations below — duplicates removed per F-24)
   'trashbin.purge': function(payload, sessionToken) { return TrashbinModule.purge(payload.category, payload.id, sessionToken); },
-  'trashbin.ensure': function(payload, sessionToken) { return TrashbinModule.ensureTrashbinSheets(); },
-
-  // Export Module Actions
-  'export.masterXlsx': function(payload, sessionToken) { return ExportModule.exportMasterXlsx(); },
-  'export.reportCsv': function(payload, sessionToken) { return ExportModule.exportReportCsv(payload); },
+  'trashbin.ensure': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return TrashbinModule.ensureTrashbinSheets();
+  },
 
   // Expense Aliases
   'expenses.general.list': function(payload, sessionToken) { return ExpensesModule.listGeneral(payload, sessionToken); },
@@ -298,9 +304,13 @@ const ACTION_HANDLERS = {
   'master.drivers': function(payload, sessionToken) { return MasterDataModule.list('drivers', payload, sessionToken); },
   'master.containers': function(payload, sessionToken) { return MasterDataModule.list('containers', payload, sessionToken); },
 
-  // Billing Module Actions (Phase 12)
-  'bill.pending': function(payload, sessionToken) { return BillingModule.listPending(payload); },
+  // Billing Module Actions (Phase 12 — F-22 session auth enforced)
+  'bill.pending': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return BillingModule.listPending(payload);
+  },
   'bill.pending.bootstrap': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
     return {
       pending: BillingModule.listPending(payload),
       companies: MasterDataModule.lookup('companies', { limit: 100 }, sessionToken),
@@ -415,6 +425,7 @@ const ACTION_HANDLERS = {
     return BillingModule.listBills(payload);
   },
   'bill.processed.bootstrap': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
     return {
       bills: BillingModule.listBills(payload),
       companies: MasterDataModule.lookup('companies', { limit: 100 }, sessionToken),
@@ -447,10 +458,16 @@ const ACTION_HANDLERS = {
   },
 
   // PDF Module Action (Phase 14)
-  'bill.generatePdf': function(payload, sessionToken) { return PDFModule.generateBillPdf(payload, sessionToken); },
+  'bill.generatePdf': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return PDFModule.generateBillPdf(payload, sessionToken);
+  },
 
   // Client Payments Module Actions (Phase 15)
-  'billPayment.list': function(payload, sessionToken) { return PaymentsModule.list(payload, sessionToken); },
+  'billPayment.list': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return PaymentsModule.list(payload, sessionToken);
+  },
   'billPayment.create': function(payload, sessionToken) {
     return runIdempotentAction('billPayment.create', payload, sessionToken, 'bill_payments', true, function(clean) {
       return PaymentsModule.create(clean, sessionToken);
@@ -464,7 +481,10 @@ const ACTION_HANDLERS = {
     SessionModule.requireSession(sessionToken);
     return PaymentsModule.delete(payload, sessionToken);
   },
-  'billPayment.ageing': function(payload, sessionToken) { return PaymentsModule.ageing(payload, sessionToken); },
+  'billPayment.ageing': function(payload, sessionToken) {
+    SessionModule.requireSession(sessionToken);
+    return PaymentsModule.ageing(payload, sessionToken);
+  },
 
   // Live Reporting Workbooks Synchronization Actions
   'reporting.syncDailyRow': function(payload, sessionToken) {
@@ -534,6 +554,20 @@ const ACTION_HANDLERS = {
   'sync.installTriggers': function(payload, sessionToken) {
     SessionModule.requireRole(sessionToken, 'admin');
     return ManualEditSync.installTriggers();
+  },
+
+  'integrity.reconcile': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return ReportingSync.reconcileIntegrity(payload || {});
+  },
+  'sessions.pruneExpired': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    return SessionModule.pruneExpiredSessions();
+  },
+  'users.roleBackfill': function(payload, sessionToken) {
+    var session = SessionModule.requireRole(sessionToken, 'admin');
+    var opts = Object.assign({ dryRun: true }, payload || {}, { actorUserId: session.userId });
+    return SessionModule.applyUsersRoleBackfill(opts);
   },
 
   // Phase 7: Four-Workbook Automated Backup & Restore (Admin only + Staging-only fail-closed guard)
@@ -676,7 +710,10 @@ function doPost(e) {
 
     // Next.js sends secret strictly inside the parsed JSON body (body.secret)
     const incomingSecret = body && body.secret;
-    if (!incomingSecret || incomingSecret !== configuredSecret) {
+    const secretMatch = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.constantTimeEqual === 'function')
+      ? FinanceUtils.constantTimeEqual(String(incomingSecret || ''), String(configuredSecret))
+      : (incomingSecret === configuredSecret);
+    if (!incomingSecret || !secretMatch) {
       return createJsonResponse({
         success: false,
         data: null,

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import apiClient from '@/lib/api/client';
+import { useRouter } from 'next/navigation';
+import apiClient, { setUnauthorizedHandler } from '@/lib/api/client';
 
 export interface AuthUser {
   id: string;
@@ -28,8 +29,14 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => router.replace('/login'));
+    return () => setUnauthorizedHandler(null);
+  }, [router]);
 
   const fetchCurrentUser = useCallback(async () => {
     try {
@@ -47,8 +54,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetchCurrentUser();
-  }, [fetchCurrentUser]);
+    let active = true;
+    (async () => {
+      try {
+        const response = await apiClient.get<{ success: boolean; data: { user: AuthUser } }>('/auth/me');
+        if (!active) return;
+        if (response.data.success && response.data.data?.user) {
+          setUser(response.data.data.user);
+        } else {
+          setUser(null);
+        }
+      } catch {
+        if (active) setUser(null);
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const login = async (email: string, password: string, locationData?: LocationData) => {
     setIsLoading(true);
@@ -79,7 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Continue cleanup on failure
     } finally {
       setUser(null);
-      window.location.href = '/login';
+      router.replace('/login');
     }
   };
 

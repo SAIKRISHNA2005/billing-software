@@ -1,5 +1,6 @@
 import { callAppsScript } from './appsScriptClient';
 import { cleanEnquiryComments } from '../utils/enquiryContainers';
+import { computeBillTotals } from '../utils/finance';
 
 export interface DailyReportRecord {
   id: string;
@@ -79,6 +80,12 @@ function normalizeDate(d: any): string {
  * Maps raw enquiry object to standardized 23-column Daily Report format
  */
 export function mapEnquiryToDailyRecord(enquiry: any): DailyReportRecord {
+  const rawId = String(enquiry?.id || '').trim();
+  if (/^MOV-/i.test(rawId)) {
+    throw new Error(
+      `INVALID_ENQUIRY_ID_FOR_REPORT: Refusing to map movement ID "${rawId}" as an enquiry row in Daily Report (F-17 guard).`
+    );
+  }
   const mov = enquiry.movement || {};
   return {
     id: enquiry.id || '',
@@ -232,6 +239,13 @@ export async function syncProcessedBillToReports(
   const ids = getSpreadsheetIds();
   if (!ids.processedBillsSpreadsheetId) return;
 
+  const totals = computeBillTotals({
+    subtotal: bill.subtotal,
+    taxAmount: bill.taxAmount,
+    totalAmount: bill.totalAmount,
+    paidAmount: bill.paidAmount,
+  });
+
   const payload: ProcessedBillRecord & { processedBillsSpreadsheetId: string } = {
     id: bill.id || '',
     billNumber: bill.billNumber || bill.id || '',
@@ -239,11 +253,11 @@ export async function syncProcessedBillToReports(
     clientName: bill.clientName || bill.clientId || '',
     billingDate: normalizeDate(bill.billingDate || bill.createdAt),
     financialYear: bill.financialYear || '',
-    subtotal: Number(bill.subtotal || 0),
-    taxAmount: Number(bill.taxAmount || 0),
-    totalAmount: Number(bill.totalAmount || 0),
-    paidAmount: Number(bill.paidAmount || 0),
-    outstandingAmount: Number(bill.outstandingAmount || 0),
+    subtotal: totals.subtotal,
+    taxAmount: totals.taxAmount,
+    totalAmount: totals.totalAmount,
+    paidAmount: totals.paidAmount,
+    outstandingAmount: totals.outstandingAmount,
     status: 'PROCESSED',
     processedAt: bill.processedAt || bill.updatedAt || new Date().toISOString(),
     processedBillsSpreadsheetId: ids.processedBillsSpreadsheetId,

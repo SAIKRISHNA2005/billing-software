@@ -155,3 +155,105 @@ export function paiseToDecimalString(paise: number): string {
 export function paiseToRupeesNumber(paise: number): number {
   return Number(paiseToDecimalString(paise));
 }
+
+export function parseOptionalStoredToPaise(value: unknown, opts: ParsePaiseOptions = {}): number {
+  if (value === null || value === undefined || value === '') return 0;
+  if (typeof value === 'string' && value.trim() === '') return 0;
+  return parseToPaise(value, opts);
+}
+
+export interface BillTotalsInput {
+  subtotal?: number | string | null;
+  taxAmount?: number | string | null;
+  totalAmount?: number | string | null;
+  paidAmount?: number | string | null;
+  items?: Array<{ amount: number | string; deletedAt?: string | null }>;
+  payments?: Array<{ amount: number | string; deletedAt?: string | null }>;
+}
+
+export interface BillTotalsResult {
+  subtotalPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  paidPaise: number;
+  pendingPaise: number;
+  outstandingPaise: number;
+  overpaidPaise: number;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  pendingAmount: number;
+  outstandingAmount: number;
+  overpaidAmount: number;
+  paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID';
+}
+
+/**
+ * Authoritative integer-paise billing calculation engine matching appsscript/Finance.js.
+ * Never fabricates tax or silently coerces missing subtotal/outstanding to 0 when total > 0.
+ */
+export function computeBillTotals(params: BillTotalsInput = {}): BillTotalsResult {
+  const hasTax = params.taxAmount !== undefined && params.taxAmount !== null && params.taxAmount !== '';
+  const taxPaise = hasTax ? parseOptionalStoredToPaise(params.taxAmount, { allowNegative: false }) : 0;
+
+  let totalPaise: number;
+  let subtotalPaise: number;
+  if (Array.isArray(params.items) && params.items.length > 0) {
+    let itemsSumPaise = 0;
+    for (const it of params.items) {
+      if (!it || it.deletedAt) continue;
+      itemsSumPaise = addPaise(itemsSumPaise, parseToPaise(it.amount, { allowNegative: true, allowZero: true }));
+    }
+    subtotalPaise = itemsSumPaise;
+    totalPaise = hasTax ? addPaise(subtotalPaise, taxPaise) : itemsSumPaise;
+  } else {
+    totalPaise = parseOptionalStoredToPaise(params.totalAmount, { allowNegative: false });
+    const hasSub =
+      params.subtotal !== undefined &&
+      params.subtotal !== null &&
+      params.subtotal !== '' &&
+      Number(params.subtotal) > 0;
+    subtotalPaise = hasSub
+      ? parseOptionalStoredToPaise(params.subtotal, { allowNegative: false })
+      : subPaise(totalPaise, taxPaise);
+  }
+
+  let paidPaise = 0;
+  if (Array.isArray(params.payments)) {
+    for (const pay of params.payments) {
+      if (!pay || pay.deletedAt) continue;
+      paidPaise = addPaise(paidPaise, parseOptionalStoredToPaise(pay.amount, { allowNegative: false }));
+    }
+  } else if (params.paidAmount !== undefined && params.paidAmount !== null && params.paidAmount !== '') {
+    paidPaise = parseOptionalStoredToPaise(params.paidAmount, { allowNegative: false });
+  }
+
+  const pendingPaise = Math.max(0, subPaise(totalPaise, paidPaise));
+  const overpaidPaise = paidPaise > totalPaise ? subPaise(paidPaise, totalPaise) : 0;
+
+  let paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID' = 'UNPAID';
+  if (totalPaise > 0 && paidPaise >= totalPaise) {
+    paymentStatus = 'PAID';
+  } else if (paidPaise > 0) {
+    paymentStatus = 'PARTIAL';
+  }
+
+  return {
+    subtotalPaise,
+    taxPaise,
+    totalPaise,
+    paidPaise,
+    pendingPaise,
+    outstandingPaise: pendingPaise,
+    overpaidPaise,
+    subtotal: paiseToRupeesNumber(subtotalPaise),
+    taxAmount: paiseToRupeesNumber(taxPaise),
+    totalAmount: paiseToRupeesNumber(totalPaise),
+    paidAmount: paiseToRupeesNumber(paidPaise),
+    pendingAmount: paiseToRupeesNumber(pendingPaise),
+    outstandingAmount: paiseToRupeesNumber(pendingPaise),
+    overpaidAmount: paiseToRupeesNumber(overpaidPaise),
+    paymentStatus,
+  };
+}

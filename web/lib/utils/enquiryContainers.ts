@@ -57,7 +57,7 @@ export function extractContainersFromEnquiry(enquiry: any): MappedContainer[] {
         const list = parsed.map(cleanContainerItem).filter(hasContainerOrVehicle);
         if (list.length > 0) return list;
       }
-    } catch {}
+    } catch (err) { console.warn('[enquiryContainers] Failed to parse containers JSON field:', err); }
   }
 
   // 3. Embedded metadata in comments: <!--CONTAINERS:[...]--> or [CONTAINERS]: [...]
@@ -72,7 +72,7 @@ export function extractContainersFromEnquiry(enquiry: any): MappedContainer[] {
           const list = parsed.map(cleanContainerItem).filter(hasContainerOrVehicle);
           if (list.length > 0) return list;
         }
-      } catch {}
+      } catch (err) { console.warn('[enquiryContainers] Failed to parse containers comment metadata:', err); }
     }
   }
 

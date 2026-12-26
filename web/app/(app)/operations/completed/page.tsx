@@ -111,7 +111,8 @@ export default function CompletedJobsPage() {
   }, [page, pageSize, sortField, sortOrder, search, companyId, clientId, stage, loadingType, dateRange]);
 
   useEffect(() => {
-    fetchCompletedJobs();
+    const t = setTimeout(() => { void fetchCompletedJobs(); }, 0);
+    return () => clearTimeout(t);
   }, [fetchCompletedJobs]);
 
   const columns: ColumnsType<CompletedRow> = [

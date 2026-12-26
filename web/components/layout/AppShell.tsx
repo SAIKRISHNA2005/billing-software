@@ -62,7 +62,7 @@ export default function AppShell({ children }: AppShellProps) {
   // Responsive screen size listener
   React.useEffect(() => {
     const handleResize = () => {
-      const mobile = window.innerWidth < 768;
+      const mobile = window.innerWidth < 1024;
       setIsMobile(mobile);
       if (mobile) {
         setCollapsed(true);
@@ -75,9 +75,14 @@ export default function AppShell({ children }: AppShellProps) {
 
   // Auto-close drawer on route change on mobile
   React.useEffect(() => {
-    if (isMobile) {
-      setCollapsed(true);
-    }
+    if (!isMobile) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setCollapsed(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [pathname, isMobile]);
 
   // Protected route check
@@ -251,7 +256,8 @@ export default function AppShell({ children }: AppShellProps) {
     if (pathname === '/expenses/loading') return ['/expenses/loading'];
     if (pathname.startsWith('/billing/pending')) return ['/billing/pending'];
     if (pathname.startsWith('/billing/processed')) return ['/billing/processed'];
-    if (pathname.startsWith('/operations')) return ['/operations/movement'];
+    if (pathname.startsWith('/operations/movement')) return ['/operations/movement'];
+    if (pathname.startsWith('/operations')) return [];
     if (pathname.startsWith('/trashbin')) return ['/trashbin'];
     return [pathname];
   };
@@ -391,6 +397,7 @@ export default function AppShell({ children }: AppShellProps) {
       <Layout
         style={{
           marginLeft: isMobile ? 0 : (collapsed ? 80 : 240),
+          minWidth: 0,
           transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
@@ -402,6 +409,7 @@ export default function AppShell({ children }: AppShellProps) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: 12,
             borderBottom: themeMode === 'dark' ? '1px solid #2E2E33' : '1px solid #D4DAD9',
             boxShadow: themeMode === 'dark' ? '0 1px 3px rgba(0, 0, 0, 0.4)' : '0 1px 3px rgba(23, 42, 58, 0.04)',
             position: 'sticky',
@@ -409,22 +417,23 @@ export default function AppShell({ children }: AppShellProps) {
             zIndex: 99,
             height: 56,
             lineHeight: '56px',
+            overflow: 'hidden',
           }}
         >
-          <Space align="center" size={isMobile ? 'small' : 'middle'}>
+          <Space align="center" size={isMobile ? 'small' : 'middle'} style={{ minWidth: 0, overflow: 'hidden', flex: 1 }}>
             <Button
               type="text"
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
               onClick={() => setCollapsed(!collapsed)}
-              style={{ fontSize: 16, width: 34, height: 34, color: themeMode === 'dark' ? '#FFFFFF' : '#34424C' }}
+              style={{ fontSize: 16, width: 34, height: 34, flexShrink: 0, color: themeMode === 'dark' ? '#FFFFFF' : '#34424C' }}
               title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
             />
-            <Text strong style={{ fontSize: isMobile ? 13.5 : 15, color: themeMode === 'dark' ? '#FFFFFF' : '#1E2933', letterSpacing: '0.2px' }}>
+            <Text strong style={{ fontSize: isMobile ? 13.5 : 15, color: themeMode === 'dark' ? '#FFFFFF' : '#1E2933', letterSpacing: '0.2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
               {isMobile ? 'Sri Ponniamman Trans' : 'Transport & Logistics Management System'}
             </Text>
           </Space>
 
-          <Space size={isMobile ? 'small' : 'middle'}>
+          <Space size={isMobile ? 'small' : 'middle'} style={{ flexShrink: 0 }}>
             {/* Icon-Only Dark Mode / Light Mode Toggle Button */}
             <Tooltip title={themeMode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
               <Button

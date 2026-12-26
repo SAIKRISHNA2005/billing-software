@@ -211,21 +211,12 @@ export default function PendingBillsPage() {
   };
 
   useEffect(() => {
-    fetchPending();
+    const t = setTimeout(() => { void fetchPending(); }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const modalCalculations = useMemo(() => {
-    let freightTotal = 0;
-    let haltingTotal = 0;
-    let otherTotal = 0;
-    let customTotal = 0;
-    let advanceCashTotal = 0;
-    let extraAdvanceTotal = 0;
-    let totalAdvance = 0;
-    let grossTotal = 0;
-    let netTotal = 0;
-
     const itemsDetail = modalRows.map((row) => {
       const freight = Number(row.freightAmount) || 0;
       const halting = Number(row.haltingAmount) || 0;
@@ -243,21 +234,13 @@ export default function PendingBillsPage() {
         try {
           const parsed = JSON.parse(rawCustom);
           if (Array.isArray(parsed)) customList = parsed;
-        } catch {}
+        } catch (parseErr) {
+          console.warn('[BillingPending] Invalid customCharges JSON:', parseErr);
+        }
       }
       const cTotal = customList.reduce((s, c) => s + (Number(c.amount || (c as any).chargeAmount) || 0), 0);
       const gross = freight + halting + other + cTotal;
       const net = Math.max(0, gross - advSum);
-
-      freightTotal += freight;
-      haltingTotal += halting;
-      otherTotal += other;
-      customTotal += cTotal;
-      advanceCashTotal += advCash;
-      extraAdvanceTotal += extraAdv;
-      totalAdvance += advSum;
-      grossTotal += gross;
-      netTotal += net;
 
       return {
         row,
@@ -274,6 +257,16 @@ export default function PendingBillsPage() {
         net,
       };
     });
+
+    const freightTotal = itemsDetail.reduce((s, d) => s + d.freight, 0);
+    const haltingTotal = itemsDetail.reduce((s, d) => s + d.halting, 0);
+    const otherTotal = itemsDetail.reduce((s, d) => s + d.other, 0);
+    const customTotal = itemsDetail.reduce((s, d) => s + d.cTotal, 0);
+    const advanceCashTotal = itemsDetail.reduce((s, d) => s + d.advCash, 0);
+    const extraAdvanceTotal = itemsDetail.reduce((s, d) => s + d.extraAdv, 0);
+    const totalAdvance = itemsDetail.reduce((s, d) => s + d.advSum, 0);
+    const grossTotal = itemsDetail.reduce((s, d) => s + d.gross, 0);
+    const netTotal = itemsDetail.reduce((s, d) => s + d.net, 0);
 
     return {
       itemsDetail,

@@ -46,7 +46,7 @@ export const enquiryFormSchema = z.object({
   companyId: z.string().min(1, 'Company is required'),
   clientId: z.string().min(1, 'Client is required'),
   loadingType: z.enum(['Import', 'Export', 'Empty', 'Offload', 'Flattrack'], {
-    required_error: 'Loading Type must be selected',
+    error: 'Loading Type must be selected',
   }),
   date: z.string().optional(),
 

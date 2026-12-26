@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionToken } from '@/lib/server/session';
 import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
+import { parseJsonObject } from '@/lib/server/validation';
 
 const UpdateBillPaymentSchema = z
   .object({
@@ -19,7 +20,7 @@ const UpdateBillPaymentSchema = z
 
 export async function PUT(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const sessionToken = await getSessionToken();
@@ -27,11 +28,15 @@ export async function PUT(
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
 
-    const rawBody = await req.json();
+    const __parsed_rawBody = await parseJsonObject(req);
+    if (!__parsed_rawBody.ok) {
+      return NextResponse.json(__parsed_rawBody.body, { status: __parsed_rawBody.status });
+    }
+    const rawBody = __parsed_rawBody.data;
     const parsed = UpdateBillPaymentSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: parsed.error.errors[0]?.message || 'Invalid payment payload', errors: parsed.error.errors },
+        { success: false, message: parsed.error.issues[0]?.message || 'Invalid payment payload', errors: parsed.error.issues },
         { status: 400 }
       );
     }
@@ -39,7 +44,7 @@ export async function PUT(
     const body = parsed.data;
     const response = await callAppsScript(
       'billPayment.update',
-      { id: params.id, patch: body, ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}) },
+      { id: (await params).id, patch: body, ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}) },
       sessionToken
     );
 
@@ -52,7 +57,7 @@ export async function PUT(
 
 export async function DELETE(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const sessionToken = await getSessionToken();
@@ -60,7 +65,7 @@ export async function DELETE(
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
 
-    const response = await callAppsScript('billPayment.delete', { id: params.id }, sessionToken);
+    const response = await callAppsScript('billPayment.delete', { id: (await params).id }, sessionToken);
 
     return NextResponse.json(response, { status: getHttpStatusForApiResponse(response) });
   } catch (error: unknown) {

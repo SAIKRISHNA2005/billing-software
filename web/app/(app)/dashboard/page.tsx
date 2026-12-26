@@ -13,7 +13,9 @@ import {
   Tag,
   Switch,
   Alert,
+  Empty,
   Select,
+  Skeleton,
   Tooltip,
   Modal,
   message,
@@ -51,6 +53,13 @@ import {
   Legend,
 } from 'recharts';
 import { formatCurrencyINR } from '@/lib/utils/format';
+import {
+  validateDashboardSummaryPayload,
+  sanitizeCompanyBillingChart,
+  sanitizePendingCompanyChart,
+  getDashboardErrorMessage,
+  formatDashboardErrorDescription,
+} from '@/lib/utils/dashboardSummary';
 import { STAGE_TAG_COLORS, STAGE_LABELS } from '@/lib/utils/enquiryValidation';
 import { useTheme } from '@/components/providers/ThemeContext';
 
@@ -147,17 +156,22 @@ export default function DashboardPage() {
   };
 
   const [vehicleAlerts, setVehicleAlerts] = useState<VehicleAlertItem[]>([]);
+  const [alertsLoadError, setAlertsLoadError] = useState<string | null>(null);
   const [recentEnquiriesCount, setRecentEnquiriesCount] = useState<number>(5);
   const [recentBillsCount, setRecentBillsCount] = useState<number>(5);
   const [selectedVehicleModal, setSelectedVehicleModal] = useState<any>(null);
   const [vehicleModalOpen, setVehicleModalOpen] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    let active = true;
     const t = setTimeout(() => {
+      if (active) setMounted(true);
       window.dispatchEvent(new Event('resize'));
-    }, 150);
-    return () => clearTimeout(t);
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, []);
 
   const {
@@ -171,22 +185,24 @@ export default function DashboardPage() {
     queryKey: ['dashboard', 'summary'],
     queryFn: async () => {
       const sumRes = await axios.get('/api/dashboard/summary');
-      if (!sumRes.data || !sumRes.data.success) {
-        throw new Error(sumRes.data?.message || 'Failed to load dashboard summary');
-      }
-      const data = sumRes.data.data;
+      const data = validateDashboardSummaryPayload(sumRes.data);
       if (data.vehicleAlerts && Array.isArray(data.vehicleAlerts) && data.vehicleAlerts.length > 0) {
-        setVehicleAlerts(data.vehicleAlerts);
+        setVehicleAlerts(data.vehicleAlerts as VehicleAlertItem[]);
+        setAlertsLoadError(null);
       } else {
         try {
           const alertsRes = await axios.get('/api/vehicles/alerts');
           if (alertsRes.data && alertsRes.data.success && Array.isArray(alertsRes.data.data)) {
             setVehicleAlerts(alertsRes.data.data);
+            setAlertsLoadError(null);
           } else {
             setVehicleAlerts([]);
+            setAlertsLoadError('Vehicle compliance alerts could not be loaded.');
           }
-        } catch {
+        } catch (alertErr) {
+          console.warn('[Dashboard] Vehicle alerts fetch failed:', alertErr);
           setVehicleAlerts([]);
+          setAlertsLoadError('Vehicle compliance alerts are temporarily unavailable.');
         }
       }
       return data;
@@ -205,7 +221,7 @@ export default function DashboardPage() {
   const fetchDashboard = useCallback(async () => {
     const res = await refetch();
     if (res.isError) {
-      message.error((res.error as any)?.response?.data?.message || (res.error as Error)?.message || 'Error fetching dashboard');
+      message.error(getDashboardErrorMessage(res.error));
     }
   }, [refetch]);
 
@@ -254,8 +270,8 @@ export default function DashboardPage() {
       if (res.data?.success && Array.isArray(res.data.data?.items) && res.data.data.items.length > 0) {
         setSelectedVehicleModal(res.data.data.items[0]);
       }
-    } catch {
-      // keep fallback
+    } catch (vehErr) {
+      console.warn('[Dashboard] Vehicle details lookup failed:', vehErr);
     }
   }, []);
 
@@ -264,11 +280,13 @@ export default function DashboardPage() {
   // Process and sanitize chart data based on selected timeframe dropdown
   const sanitizedDailyRevenueChart = useMemo(() => {
     const rawMap = new Map<string, { revenue: number; billsCount: number; trips: number }>();
+    const allDailyTrend = summary?.allDailyTrend;
+    const dailyRevenueChart = summary?.dailyRevenueChart;
 
     // 1. Ingest allDailyTrend if provided by backend
-    if (summary?.allDailyTrend) {
-      if (Array.isArray(summary.allDailyTrend)) {
-        summary.allDailyTrend.forEach((item: any) => {
+    if (allDailyTrend) {
+      if (Array.isArray(allDailyTrend)) {
+        allDailyTrend.forEach((item: any) => {
           if (item?.date) {
             const key = dayjs(item.date).format('YYYY-MM-DD');
             rawMap.set(key, {
@@ -278,8 +296,8 @@ export default function DashboardPage() {
             });
           }
         });
-      } else if (typeof summary.allDailyTrend === 'object') {
-        Object.entries(summary.allDailyTrend).forEach(([k, item]: [string, any]) => {
+      } else if (typeof allDailyTrend === 'object') {
+        Object.entries(allDailyTrend).forEach(([k, item]: [string, any]) => {
           const key = dayjs(k).format('YYYY-MM-DD');
           rawMap.set(key, {
             revenue: Number(item?.revenue) || 0,
@@ -291,8 +309,8 @@ export default function DashboardPage() {
     }
 
     // 2. Ingest / merge dailyRevenueChart
-    if (Array.isArray(summary?.dailyRevenueChart)) {
-      summary.dailyRevenueChart.forEach((item: any) => {
+    if (Array.isArray(dailyRevenueChart)) {
+      dailyRevenueChart.forEach((item: any) => {
         if (item?.date) {
           const key = dayjs(item.date).format('YYYY-MM-DD');
           if (!rawMap.has(key)) {
@@ -420,43 +438,19 @@ export default function DashboardPage() {
     }
 
     return [];
-  }, [summary?.dailyRevenueChart, summary?.allDailyTrend, trendTimeframe]);
+  }, [summary, trendTimeframe]);
 
-  // Company-wise Revenue Billing with guaranteed entries so chart and axes always display
-  const sanitizedCompanyBillingChart = useMemo(() => {
-    const raw = summary?.companyBillingChart;
-    if (Array.isArray(raw) && raw.length > 0) {
-      return raw.map((item: any) => ({
-        ...item,
-        totalBilling: Number(item.totalBilling) || 0,
-        billsCount: Number(item.billsCount) || 0,
-      }));
-    }
-    return [
-      { companyName: 'SPT Logistics', totalBilling: Number(summary?.totalRevenue) || 0, billsCount: Number(summary?.billedInvoicesCount) || 0 },
-      { companyName: 'Prime Transport', totalBilling: 0, billsCount: 0 },
-      { companyName: 'Global Freight', totalBilling: 0, billsCount: 0 },
-    ];
-  }, [summary?.companyBillingChart, summary?.totalRevenue, summary?.billedInvoicesCount]);
+  // Company-wise Revenue Billing (real API data only — never inject sample business names)
+  const sanitizedCompanyBillingChart = useMemo(
+    () => sanitizeCompanyBillingChart(summary?.companyBillingChart),
+    [summary?.companyBillingChart]
+  );
 
-  // Pending Bills Distribution with guaranteed entries so chart and axes always display
-  const sanitizedPendingCompanyChart = useMemo(() => {
-    const raw = summary?.pendingBillsCompanyChart;
-    if (Array.isArray(raw) && raw.length > 0) {
-      return raw.map((item: any) => ({
-        ...item,
-        amount: Number(item.amount) || 0,
-        count: Number(item.count) || 0,
-      }));
-    }
-    return [
-      {
-        companyName: 'Unbilled Jobs',
-        amount: Number(summary?.pendingBillsAmount) || 0,
-        count: Number(summary?.pendingBillsCount) || 0,
-      },
-    ];
-  }, [summary?.pendingBillsCompanyChart, summary?.pendingBillsAmount, summary?.pendingBillsCount]);
+  // Pending Bills Distribution (real API data only — never inject synthetic placeholder bars)
+  const sanitizedPendingCompanyChart = useMemo(
+    () => sanitizePendingCompanyChart(summary?.pendingBillsCompanyChart),
+    [summary?.pendingBillsCompanyChart]
+  );
 
   // Recent Processed Bills Table Columns
   const recentBillsColumns = [
@@ -675,6 +669,112 @@ export default function DashboardPage() {
         </Space>
       </div>
 
+      {/* STALE-DATA WARNING ON BACKGROUND REFRESH FAILURE */}
+      {isError && summary && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Dashboard refresh failed — showing last loaded figures"
+          description={getDashboardErrorMessage(queryError)}
+          action={
+            <Button size="small" icon={<ReloadOutlined />} onClick={fetchDashboard} loading={isFetching}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+
+      {/* PARTIAL FAILURE NOTICE FOR VEHICLE ALERTS */}
+      {!loading && summary && alertsLoadError && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Vehicle compliance alerts unavailable"
+          description={alertsLoadError}
+          action={
+            <Button size="small" icon={<ReloadOutlined />} onClick={fetchDashboard} loading={isFetching}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+
+      {/* FULL ERROR STATE: NEVER SHOW ₹0.00 KPIs OR PLACEHOLDER CHARTS WHEN API FAILS */}
+      {isError && !summary ? (
+        <Card
+          style={{ marginBottom: 24, borderColor: isDark ? '#7F1D1D' : '#FCA5A5' }}
+          data-testid="dashboard-error-state"
+        >
+          <Alert
+            type="error"
+            showIcon
+            message="Unable to load dashboard data"
+            description={formatDashboardErrorDescription(queryError)}
+            action={
+              <Button
+                type="primary"
+                danger
+                icon={<ReloadOutlined />}
+                onClick={fetchDashboard}
+                loading={isFetching}
+              >
+                Retry
+              </Button>
+            }
+          />
+        </Card>
+      ) : loading ? (
+        <div data-testid="dashboard-loading-state" aria-busy="true" aria-label="Loading dashboard data">
+          <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+            {[0, 1, 2, 3].map((idx) => (
+              <Col xs={24} sm={12} md={6} key={`kpi-r1-skel-${idx}`}>
+                <Card className="spt-kpi-card">
+                  <Skeleton active title={{ width: '65%' }} paragraph={{ rows: 1, width: '45%' }} />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+          <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+            {[0, 1, 2].map((idx) => (
+              <Col xs={24} sm={12} md={8} key={`kpi-r2-skel-${idx}`}>
+                <Card className="spt-kpi-card">
+                  <Skeleton active title={{ width: '60%' }} paragraph={{ rows: 1, width: '40%' }} />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+          <Row gutter={[20, 20]} style={{ marginBottom: 20 }}>
+            {[0, 1].map((idx) => (
+              <Col xs={24} lg={12} key={`chart-r1-skel-${idx}`}>
+                <Card>
+                  <Skeleton active paragraph={{ rows: 6 }} />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+          <Row gutter={[20, 20]} style={{ marginBottom: 20 }}>
+            {[0, 1].map((idx) => (
+              <Col xs={24} lg={12} key={`chart-r2-skel-${idx}`}>
+                <Card>
+                  <Skeleton active paragraph={{ rows: 5 }} />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+          <Row gutter={[16, 16]}>
+            {[0, 1].map((idx) => (
+              <Col xs={24} xl={12} key={`table-skel-${idx}`}>
+                <Card>
+                  <Skeleton active paragraph={{ rows: 4 }} />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+        </div>
+      ) : (
+      <>
       {/* VEHICLE EXPIRY COMPLIANCE ALERTS CONTAINER */}
       {!loading && groupedVehicleAlerts.length > 0 && (
         <div
@@ -915,9 +1015,7 @@ export default function DashboardPage() {
           >
             <Statistic
               title={<span style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#CBD5E1' : '#5F6B73', textTransform: 'uppercase' }}>Today&apos;s Total Revenue</span>}
-              value={summary?.todaysRevenue || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summary?.todaysRevenue || 0)}
               valueStyle={{ color: isDark ? '#38BDF8' : '#17324D', fontWeight: 700 }}
             />
             <Text type="secondary" style={{ fontSize: 11.5, color: isDark ? '#94A3B8' : '#89939A' }}>
@@ -955,9 +1053,7 @@ export default function DashboardPage() {
           >
             <Statistic
               title={<span style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#CBD5E1' : '#5F6B73', textTransform: 'uppercase' }}>Today&apos;s Total Expenses</span>}
-              value={summary?.todaysExpenses || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summary?.todaysExpenses || 0)}
               valueStyle={{ color: isDark ? '#F87171' : '#A8473C', fontWeight: 700 }}
             />
             <Text type="secondary" style={{ fontSize: 11.5, color: isDark ? '#94A3B8' : '#89939A' }}>Loading & general disbursements</Text>
@@ -973,9 +1069,7 @@ export default function DashboardPage() {
           >
             <Statistic
               title={<span style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#CBD5E1' : '#5F6B73', textTransform: 'uppercase' }}>Pending Vendor Balances</span>}
-              value={summary?.pendingVendorPayments || 0}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summary?.pendingVendorPayments || 0)}
               valueStyle={{ color: isDark ? '#FBBF24' : '#C58A2A', fontWeight: 700 }}
             />
             <Text type="secondary" style={{ fontSize: 11.5, color: isDark ? '#94A3B8' : '#89939A' }}>Accounts payable outstanding</Text>
@@ -1103,24 +1197,30 @@ export default function DashboardPage() {
             style={{ height: '100%' }}
           >
             {mounted ? (
-              <div style={{ width: '100%', minWidth: 0, height: 280, position: 'relative' }}>
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart data={sanitizedCompanyBillingChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
-                    <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
-                    <YAxis
-                      stroke={isDark ? '#60A5FA' : '#1D4ED8'}
-                      tick={{ fill: chartTickColor }}
-                      style={{ fontSize: 11 }}
-                      domain={[0, (dataMax: number) => Math.max(dataMax * 1.2, 50000)]}
-                      tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
-                    />
-                    <RechartsTooltip contentStyle={chartTooltipStyle} itemStyle={chartTooltipItemStyle} formatter={(val: any) => formatCurrencyINR(Number(val))} />
-                    <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
-                    <Bar dataKey="totalBilling" name="Billed Revenue (₹)" fill={isDark ? '#60A5FA' : '#1D4ED8'} minPointSize={4} radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              sanitizedCompanyBillingChart.length > 0 ? (
+                <div style={{ width: '100%', minWidth: 0, height: 280, position: 'relative' }}>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <BarChart data={sanitizedCompanyBillingChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
+                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
+                      <YAxis
+                        stroke={isDark ? '#60A5FA' : '#1D4ED8'}
+                        tick={{ fill: chartTickColor }}
+                        style={{ fontSize: 11 }}
+                        domain={[0, (dataMax: number) => Math.max(dataMax * 1.2, 50000)]}
+                        tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
+                      />
+                      <RechartsTooltip contentStyle={chartTooltipStyle} itemStyle={chartTooltipItemStyle} formatter={(val: any) => formatCurrencyINR(Number(val))} />
+                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
+                      <Bar dataKey="totalBilling" name="Billed Revenue (₹)" fill={isDark ? '#60A5FA' : '#1D4ED8'} minPointSize={4} radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div style={{ height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Empty description="No company billing data available" />
+                </div>
+              )
             ) : null}
           </Card>
         </Col>
@@ -1221,43 +1321,49 @@ export default function DashboardPage() {
             style={{ height: '100%' }}
           >
             {mounted ? (
-              <div style={{ width: '100%', minWidth: 0, height: 250, position: 'relative' }}>
-                <ResponsiveContainer width="100%" height={250}>
-                  <BarChart data={sanitizedPendingCompanyChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
-                    <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
-                    <YAxis
-                      yAxisId="left"
-                      orientation="left"
-                      stroke={isDark ? '#FBBF24' : '#D97706'}
-                      tick={{ fill: chartTickColor }}
-                      style={{ fontSize: 11 }}
-                      domain={[0, (dataMax: number) => Math.max(dataMax * 1.2, 50000)]}
-                      tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      allowDecimals={false}
-                      stroke={isDark ? '#2DD4BF' : '#0D9488'}
-                      tick={{ fill: chartTickColor }}
-                      style={{ fontSize: 11 }}
-                      domain={[0, (dataMax: number) => Math.max(dataMax + 1, 4)]}
-                    />
-                    <RechartsTooltip
-                      contentStyle={chartTooltipStyle}
-                      itemStyle={chartTooltipItemStyle}
-                      formatter={(val: any, name: string) => [
-                        name.includes('Amount') ? formatCurrencyINR(Number(val)) : val,
-                        name.includes('Amount') ? 'Est. Amount' : 'Pending Jobs Count',
-                      ]}
-                    />
-                    <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
-                    <Bar yAxisId="left" dataKey="amount" name="Pending Amount (₹)" fill={isDark ? '#FBBF24' : '#D97706'} minPointSize={4} radius={[3, 3, 0, 0]} />
-                    <Bar yAxisId="right" dataKey="count" name="Unbilled Jobs Count" fill={isDark ? '#2DD4BF' : '#0D9488'} minPointSize={4} radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              sanitizedPendingCompanyChart.length > 0 ? (
+                <div style={{ width: '100%', minWidth: 0, height: 250, position: 'relative' }}>
+                  <ResponsiveContainer width="100%" height={250}>
+                    <BarChart data={sanitizedPendingCompanyChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
+                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
+                      <YAxis
+                        yAxisId="left"
+                        orientation="left"
+                        stroke={isDark ? '#FBBF24' : '#D97706'}
+                        tick={{ fill: chartTickColor }}
+                        style={{ fontSize: 11 }}
+                        domain={[0, (dataMax: number) => Math.max(dataMax * 1.2, 50000)]}
+                        tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
+                      />
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        allowDecimals={false}
+                        stroke={isDark ? '#2DD4BF' : '#0D9488'}
+                        tick={{ fill: chartTickColor }}
+                        style={{ fontSize: 11 }}
+                        domain={[0, (dataMax: number) => Math.max(dataMax + 1, 4)]}
+                      />
+                      <RechartsTooltip
+                        contentStyle={chartTooltipStyle}
+                        itemStyle={chartTooltipItemStyle}
+                        formatter={(val: any, name: string) => [
+                          name.includes('Amount') ? formatCurrencyINR(Number(val)) : val,
+                          name.includes('Amount') ? 'Est. Amount' : 'Pending Jobs Count',
+                        ]}
+                      />
+                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
+                      <Bar yAxisId="left" dataKey="amount" name="Pending Amount (₹)" fill={isDark ? '#FBBF24' : '#D97706'} minPointSize={4} radius={[3, 3, 0, 0]} />
+                      <Bar yAxisId="right" dataKey="count" name="Unbilled Jobs Count" fill={isDark ? '#2DD4BF' : '#0D9488'} minPointSize={4} radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div style={{ height: 250, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Empty description="No pending unbilled jobs" />
+                </div>
+              )
             ) : null}
           </Card>
         </Col>
@@ -1347,6 +1453,8 @@ export default function DashboardPage() {
           </Card>
         </Col>
       </Row>
+      </>
+      )}
 
       {/* VEHICLE RC DETAILS POPUP MODAL */}
       <Modal
