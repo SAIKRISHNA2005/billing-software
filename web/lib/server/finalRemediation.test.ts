@@ -423,11 +423,14 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
     // Runtime unit check: propagate failure instead of false 200 success
     vi.resetModules();
     vi.doMock('@/lib/server/session', () => ({ getSessionToken: vi.fn(async () => 'tok-valid') }));
-    const callSpy = vi.fn(async (action: string) => {
+    const callSpy = vi.fn<(action: string, payload?: any, token?: string | null) => Promise<any>>(async (action: string) => {
+      if (action === 'enquiry.get') {
+        return { success: true, data: { id: 'ENQ-MISSING', movement: { updatedAt: '2026-12-26T00:00:00.000Z' } } };
+      }
       if (action === 'enquiry.updateMovement') {
         return { success: false, data: null, message: 'Not found', errors: [{ code: 'NOT_FOUND', message: 'Not found' }] };
       }
-      return { success: true, data: {} };
+      return { success: true, data: { updatedAt: '2026-12-26T00:00:00.000Z' } };
     });
     vi.doMock('@/lib/server/appsScriptClient', async () => {
       const actual = await vi.importActual<typeof import('./appsScriptClient')>('./appsScriptClient');
@@ -440,10 +443,43 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
       body: JSON.stringify({ vehicleId: 'VEH-1', enquiryId: 'ENQ-MISSING', vehicleNumber: 'TN04AB1234', sentForWork: true }),
     });
     const res = await POST(req as any);
-    expect(callSpy).toHaveBeenCalledWith('enquiry.updateMovement', expect.objectContaining({ id: 'ENQ-MISSING' }), 'tok-valid');
+    expect(callSpy).toHaveBeenCalledWith('enquiry.get', { id: 'ENQ-MISSING' }, 'tok-valid');
+    expect(callSpy).toHaveBeenCalledWith(
+      'enquiry.updateMovement',
+      expect.objectContaining({
+        id: 'ENQ-MISSING',
+        movement: expect.objectContaining({ expectedUpdatedAt: '2026-12-26T00:00:00.000Z' }),
+      }),
+      'tok-valid'
+    );
     expect(res.status).toBe(400); // getHttpStatusForApiResponse defaults unmapped codes (incl. NOT_FOUND) to 400
     const body = await res.json();
     expect(body.success).toBe(false);
+
+    // Runtime happy-path check: resolves and forwards expectedUpdatedAt to BOTH enquiry.updateMovement & vehicles.update
+    callSpy.mockClear();
+    callSpy.mockImplementation(async (action: string) => {
+      if (action === 'enquiry.get') return { success: true, data: { id: 'ENQ-1', movement: { updatedAt: '2026-12-26T01:00:00.000Z' } } };
+      if (action === 'vehicles.get') return { success: true, data: { id: 'VEH-1', updatedAt: '2026-12-26T02:00:00.000Z' } };
+      return { success: true, data: {} };
+    });
+    const okReq = new Request('http://localhost/api/vehicles/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleId: 'VEH-1', enquiryId: 'ENQ-1', vehicleNumber: 'TN04AB1234', sentForWork: true }),
+    });
+    const okRes = await POST(okReq as any);
+    expect(okRes.status).toBe(200);
+    expect(callSpy).toHaveBeenCalledWith(
+      'enquiry.updateMovement',
+      expect.objectContaining({ id: 'ENQ-1', movement: expect.objectContaining({ expectedUpdatedAt: '2026-12-26T01:00:00.000Z' }) }),
+      'tok-valid'
+    );
+    expect(callSpy).toHaveBeenCalledWith(
+      'vehicles.update',
+      expect.objectContaining({ id: 'VEH-1', patch: expect.objectContaining({ expectedUpdatedAt: '2026-12-26T02:00:00.000Z' }) }),
+      'tok-valid'
+    );
     vi.doUnmock('@/lib/server/appsScriptClient');
     vi.doUnmock('@/lib/server/session');
   });

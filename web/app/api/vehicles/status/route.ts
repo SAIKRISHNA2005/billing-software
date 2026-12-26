@@ -23,7 +23,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
     }
     const body = __val_body.data as any;
-    const { vehicleNumber, sentForWork, enquiryId, vehicleId } = body;
+    const {
+      vehicleNumber,
+      sentForWork,
+      enquiryId,
+      vehicleId,
+      expectedUpdatedAt,
+      expectedMovementUpdatedAt,
+      expectedVehicleUpdatedAt,
+    } = body;
 
     if (!vehicleNumber && !vehicleId && !enquiryId) {
       return NextResponse.json(
@@ -33,14 +41,28 @@ export async function POST(req: NextRequest) {
     }
 
     // Call Google Apps Script backend to persist the operational status
-    // 1. If enquiryId is present, update the enquiry movement status
+    // 1. If enquiryId is present, resolve OCC expectedUpdatedAt and update the enquiry movement status
     if (enquiryId) {
+      let movExpectedUpdatedAt: string | undefined = expectedMovementUpdatedAt || expectedUpdatedAt;
+      if (!movExpectedUpdatedAt) {
+        const enqGet = await callAppsScript<any>('enquiry.get', { id: enquiryId }, sessionToken);
+        if (!enqGet || enqGet.success === false) {
+          return NextResponse.json(
+            { success: false, data: null, message: enqGet?.message || 'Failed to load enquiry for movement status update', errors: enqGet?.errors },
+            { status: getHttpStatusForApiResponse(enqGet) }
+          );
+        }
+        movExpectedUpdatedAt = enqGet.data?.movement?.updatedAt || enqGet.data?.updatedAt;
+      }
+
       const movRes = await callAppsScript(
         'enquiry.updateMovement',
         {
           id: enquiryId,
-          movementStatus: sentForWork ? 'IN_TRANSIT' : 'NOT_MOVED',
-          vehicleStatus: sentForWork ? 'SENT_FOR_WORK' : 'IN_YARD',
+          movement: {
+            movementStatus: sentForWork ? 'IN_TRANSIT' : 'NOT_MOVED',
+            expectedUpdatedAt: movExpectedUpdatedAt,
+          },
         },
         sessionToken
       );
@@ -52,14 +74,29 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. If vehicleId or vehicleNumber is present, update vehicles master
+    // 2. If vehicleId is present, resolve OCC expectedUpdatedAt and update vehicles master
     if (vehicleId) {
+      let vehExpectedUpdatedAt: string | undefined = expectedVehicleUpdatedAt || expectedUpdatedAt;
+      if (!vehExpectedUpdatedAt) {
+        const vehGet = await callAppsScript<any>('vehicles.get', { id: vehicleId }, sessionToken);
+        if (!vehGet || vehGet.success === false) {
+          return NextResponse.json(
+            { success: false, data: null, message: vehGet?.message || 'Failed to load vehicle for status update', errors: vehGet?.errors },
+            { status: getHttpStatusForApiResponse(vehGet) }
+          );
+        }
+        vehExpectedUpdatedAt = vehGet.data?.updatedAt;
+      }
+
       const vehRes = await callAppsScript(
         'vehicles.update',
         {
           id: vehicleId,
-          sentForWork: Boolean(sentForWork),
-          status: sentForWork ? 'SENT_FOR_WORK' : 'AVAILABLE',
+          patch: {
+            sentForWork: Boolean(sentForWork),
+            status: sentForWork ? 'SENT_FOR_WORK' : 'AVAILABLE',
+            expectedUpdatedAt: vehExpectedUpdatedAt,
+          },
         },
         sessionToken
       );
