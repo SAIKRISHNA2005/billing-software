@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { getSessionToken } from '@/lib/server/session';
 import { VehicleStatusSchema, validateBody, parseJsonObject } from '@/lib/server/validation';
 
@@ -35,8 +35,8 @@ export async function POST(req: NextRequest) {
     // Call Google Apps Script backend to persist the operational status
     // 1. If enquiryId is present, update the enquiry movement status
     if (enquiryId) {
-      await callAppsScript(
-        'enquiries.updateMovement',
+      const movRes = await callAppsScript(
+        'enquiry.updateMovement',
         {
           id: enquiryId,
           movementStatus: sentForWork ? 'IN_TRANSIT' : 'NOT_MOVED',
@@ -44,11 +44,17 @@ export async function POST(req: NextRequest) {
         },
         sessionToken
       );
+      if (!movRes || movRes.success === false) {
+        return NextResponse.json(
+          { success: false, data: null, message: movRes?.message || 'Failed to update enquiry movement status', errors: movRes?.errors },
+          { status: getHttpStatusForApiResponse(movRes) }
+        );
+      }
     }
 
     // 2. If vehicleId or vehicleNumber is present, update vehicles master
     if (vehicleId) {
-      await callAppsScript(
+      const vehRes = await callAppsScript(
         'vehicles.update',
         {
           id: vehicleId,
@@ -57,6 +63,12 @@ export async function POST(req: NextRequest) {
         },
         sessionToken
       );
+      if (!vehRes || vehRes.success === false) {
+        return NextResponse.json(
+          { success: false, data: null, message: vehRes?.message || 'Failed to update vehicle status', errors: vehRes?.errors },
+          { status: getHttpStatusForApiResponse(vehRes) }
+        );
+      }
     }
 
     return NextResponse.json({

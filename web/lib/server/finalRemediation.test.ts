@@ -411,4 +411,40 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
     expect(listSlice).toContain('!p.deletedAt');
     expect(listSlice).toContain('outstandingAmount: ct.outstandingAmount');
   });
+
+  it('fixes /api/vehicles/status to call canonical enquiry.updateMovement and propagate backend errors', async () => {
+    const routeSrc = fs.readFileSync(path.join(RC, 'web/app/api/vehicles/status/route.ts'), 'utf8');
+    expect(routeSrc).toContain("'enquiry.updateMovement'");
+    expect(routeSrc).not.toContain("'enquiries.updateMovement'");
+    expect(routeSrc).toContain('getHttpStatusForApiResponse');
+    expect(routeSrc).toContain('movRes.success === false');
+    expect(routeSrc).toContain('vehRes.success === false');
+
+    // Runtime unit check: propagate failure instead of false 200 success
+    vi.resetModules();
+    vi.doMock('@/lib/server/session', () => ({ getSessionToken: vi.fn(async () => 'tok-valid') }));
+    const callSpy = vi.fn(async (action: string) => {
+      if (action === 'enquiry.updateMovement') {
+        return { success: false, data: null, message: 'Not found', errors: [{ code: 'NOT_FOUND', message: 'Not found' }] };
+      }
+      return { success: true, data: {} };
+    });
+    vi.doMock('@/lib/server/appsScriptClient', async () => {
+      const actual = await vi.importActual<typeof import('./appsScriptClient')>('./appsScriptClient');
+      return { ...actual, callAppsScript: callSpy };
+    });
+    const { POST } = await import('@/app/api/vehicles/status/route');
+    const req = new Request('http://localhost/api/vehicles/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleId: 'VEH-1', enquiryId: 'ENQ-MISSING', vehicleNumber: 'TN04AB1234', sentForWork: true }),
+    });
+    const res = await POST(req as any);
+    expect(callSpy).toHaveBeenCalledWith('enquiry.updateMovement', expect.objectContaining({ id: 'ENQ-MISSING' }), 'tok-valid');
+    expect(res.status).toBe(400); // getHttpStatusForApiResponse defaults unmapped codes (incl. NOT_FOUND) to 400
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    vi.doUnmock('@/lib/server/appsScriptClient');
+    vi.doUnmock('@/lib/server/session');
+  });
 });
