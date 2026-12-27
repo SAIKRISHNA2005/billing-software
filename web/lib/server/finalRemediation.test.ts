@@ -624,3 +624,45 @@ describe('Final Defect Closure — DEF-20261227-01/02/03/05 & TC-BILL-03 Guards'
     expect(guards.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+
+describe('DEF-20261227-07 — deleteDraft soft-deletes linked bill_items', () => {
+  it('soft-deletes active bill_items for the deleted draft bill without affecting other bills', () => {
+    const bills = [{ id: 'BIL-DRAFT-1', status: 'DRAFT', deletedAt: '' }];
+    const items = [
+      { id: 'BIT-1', billId: 'BIL-DRAFT-1', enquiryId: 'ENQ-1', deletedAt: '' },
+      { id: 'BIT-2', billId: 'BIL-DRAFT-1', enquiryId: 'ENQ-2', deletedAt: '' },
+      { id: 'BIT-3', billId: 'BIL-OTHER', enquiryId: 'ENQ-3', deletedAt: '' },
+    ];
+    const enquiries = [
+      { id: 'ENQ-1', stage: 'BILLING', billId: 'BIL-DRAFT-1' },
+      { id: 'ENQ-2', stage: 'BILLING', billId: 'BIL-DRAFT-1' },
+    ];
+    const updates: Array<{ sheet: string; id: string; patch: any }> = [];
+    const repo = {
+      getAllRows: (s: string) => (s === 'bills' ? bills : s === 'bill_items' ? items : s === 'enquiries' ? enquiries : []),
+      getRowById: (s: string, id: string) => (s === 'bills' ? bills.find((b) => b.id === id) || null : null),
+      updateRow: (s: string, id: string, patch: any) => {
+        updates.push({ sheet: s, id, patch });
+        const target = repo.getAllRows(s).find((r: any) => r.id === id);
+        if (target) Object.assign(target, patch);
+      },
+    };
+    const billingMod = loadGasFile('appsscript/Billing.js', {
+      SheetRepoModule: repo,
+      AuditModule: { writeAuditLog: vi.fn() },
+      TrashbinModule: { recordDeletion: vi.fn() },
+      FinanceUtils: {},
+    }, 'BillingModule');
+
+    const res = billingMod.deleteDraft('BIL-DRAFT-1');
+    expect(res.success).toBe(true);
+    expect(items[0].deletedAt).not.toBe('');
+    expect(items[1].deletedAt).not.toBe('');
+    expect(items[2].deletedAt).toBe(''); // unrelated bill untouched!
+    expect(enquiries[0].stage).toBe('COMPLETED');
+    expect(enquiries[0].billId).toBe('');
+    expect(enquiries[1].stage).toBe('COMPLETED');
+    expect(enquiries[1].billId).toBe('');
+  });
+});

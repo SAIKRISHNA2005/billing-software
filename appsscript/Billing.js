@@ -589,6 +589,18 @@ var BillingModule = (function () {
     var now = new Date().toISOString();
     SheetRepoModule.updateRow(BILLS_SHEET, billId, { deletedAt: now });
 
+    // Soft-delete active bill_items belonging to this draft bill (mirrors compensateBillSaga)
+    // so reverted COMPLETED enquiries are not permanently blocked by DEPENDENCY_CONFLICT (DEF-20261227-07).
+    var draftItems = SheetRepoModule.getAllRows(BILL_ITEMS_SHEET);
+    for (var di = 0; di < draftItems.length; di++) {
+      if (draftItems[di].billId === billId && !draftItems[di].deletedAt) {
+        SheetRepoModule.updateRow(BILL_ITEMS_SHEET, draftItems[di].id, {
+          deletedAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
     if (typeof TrashbinModule !== 'undefined' && TrashbinModule.recordDeletion) {
       TrashbinModule.recordDeletion('billing', Object.assign({}, bill, { deletedAt: now }));
     }
