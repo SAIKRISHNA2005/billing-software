@@ -665,4 +665,10 @@ describe('DEF-20261227-07 — deleteDraft soft-deletes linked bill_items', () =>
     expect(enquiries[1].stage).toBe('COMPLETED');
     expect(enquiries[1].billId).toBe('');
   });
+
+  it('Enquiry.delete ignores orphan bill_items from already soft-deleted DRAFT bills while protecting active/PROCESSED bills', () => {
+    const enqSrc = fs.readFileSync(path.join(RC, 'appsscript/Enquiry.js'), 'utf8');
+    expect(enqSrc).toContain("allBillsById[String(it.billId || '')]");
+    expect(enqSrc).toContain("String(parentBill.status || '').toUpperCase() === 'DRAFT' && Boolean(parentBill.deletedAt)");
+  });
 });

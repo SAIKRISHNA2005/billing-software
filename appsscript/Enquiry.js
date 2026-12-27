@@ -1126,7 +1126,21 @@ const EnquiryModule = {
       throw err;
     }
 
-    const billItems = SheetRepo.getAllRows('bill_items', false).filter((it) => it.enquiryId === id);
+    // Ignore orphan bill_items whose parent DRAFT bill is already soft-deleted (DEF-20261227-07
+    // backward compatibility for drafts deleted before Billing.deleteDraft soft-deleted items).
+    const allBillsById = {};
+    const allBillRows = SheetRepo.getAllRows('bills', true) || [];
+    for (let bi = 0; bi < allBillRows.length; bi++) {
+      allBillsById[String(allBillRows[bi].id)] = allBillRows[bi];
+    }
+    const billItems = SheetRepo.getAllRows('bill_items', false).filter((it) => {
+      if (it.enquiryId !== id || it.deletedAt) return false;
+      const parentBill = allBillsById[String(it.billId || '')];
+      if (parentBill && String(parentBill.status || '').toUpperCase() === 'DRAFT' && Boolean(parentBill.deletedAt)) {
+        return false;
+      }
+      return true;
+    });
     if (billItems.length > 0) {
       const err = new Error('DEPENDENCY_CONFLICT: Cannot delete enquiry "' + id + '" because it has linked bill items.');
       err.code = 'DEPENDENCY_CONFLICT';
