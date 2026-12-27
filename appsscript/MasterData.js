@@ -144,6 +144,9 @@ const MasterDataModule = {
     const session = requireSession(sessionToken);
     this._assertEntity(entity);
     if (!data) throw new Error('Payload data is required.');
+    // Strip client-generated idempotencyKey before strict SheetRepo schema validation (DEF-20261227-08)
+    data = Object.assign({}, data);
+    delete data.idempotencyKey;
     SheetRepo.assertNoProtectedFields(data);
 
     const allRows = SheetRepo.getAllRows(entity, false);
@@ -227,6 +230,9 @@ const MasterDataModule = {
     this._assertEntity(entity);
     if (!id) throw new Error('ID is required.');
     if (!patch) throw new Error('Patch data is required.');
+    // Strip client-generated idempotencyKey before strict SheetRepo schema validation (DEF-20261227-08)
+    patch = Object.assign({}, patch);
+    delete patch.idempotencyKey;
     SheetRepo.assertNoProtectedFields(patch);
 
     const oldRecord = SheetRepo.getRowById(entity, id);

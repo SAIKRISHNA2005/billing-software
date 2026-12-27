@@ -674,3 +674,11 @@ describe('DEF-20261227-07 — deleteDraft soft-deletes linked bill_items', () =>
     expect(enqSrc).toContain("trashedBill && String(trashedBill.status || '').toUpperCase() === 'DRAFT'");
   });
 });
+
+describe('DEF-20261227-08 — MasterData strips idempotencyKey before strict schema validation', () => {
+  it('strips idempotencyKey in both MasterData.create and MasterData.update', () => {
+    const src = fs.readFileSync(path.join(RC, 'appsscript/MasterData.js'), 'utf8');
+    const matches = src.match(/delete (data|patch)\.idempotencyKey;/g) || [];
+    expect(matches).toEqual(['delete data.idempotencyKey;', 'delete patch.idempotencyKey;']);
+  });
+});
