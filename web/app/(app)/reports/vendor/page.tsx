@@ -88,7 +88,8 @@ export default function ConsolidatedVendorReportPage() {
   // ==========================================
   const [rows, setRows] = useState<VendorReportRow[]>([]);
   const [grandTotals, setGrandTotals] = useState<VendorReportTotals | null>(null);
-  const [reportLoading, setReportLoading] = useState(false);
+  const [reportLoading, setReportLoading] = useState(true);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   // Statement Filters
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs | null, dayjs.Dayjs | null] | null>(null);
@@ -99,6 +100,7 @@ export default function ConsolidatedVendorReportPage() {
 
   const fetchReport = useCallback(async () => {
     setReportLoading(true);
+    setReportError(null);
     try {
       const params: Record<string, string> = {};
       if (vendorFilter) params.vendorId = vendorFilter;
@@ -116,10 +118,14 @@ export default function ConsolidatedVendorReportPage() {
         setRows(normalized.rows);
         setGrandTotals(normalized.grandTotal);
       } else {
-        message.error(res.data.message || 'Failed to generate vendor report');
+        const errMsg = res.data.message || 'Failed to generate vendor report';
+        setReportError(errMsg);
+        message.error(errMsg);
       }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Error fetching vendor report');
+      const errMsg = err.response?.data?.message || 'Error fetching vendor report';
+      setReportError(errMsg);
+      message.error(errMsg);
     } finally {
       setReportLoading(false);
     }
@@ -723,40 +729,56 @@ export default function ConsolidatedVendorReportPage() {
         </Col>
       </Row>
 
+      {/* Error Banner (never present unloaded totals as ₹0.00) */}
+      {reportError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Unable to load vendor report totals"
+          description={reportError}
+          action={
+            <Button size="small" onClick={() => void fetchReport()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+
       {/* KPI Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col xs={24} sm={12} md={6}>
-          <Card className="spt-kpi-card spt-kpi-steel" size="small">
+          <Card loading={reportLoading || (!grandTotals && !reportError)} className="spt-kpi-card spt-kpi-steel" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Grand Total Payable</span>}
-              value={formatCurrencyINR(grandTotals?.totalAmount || 0)}
+              value={grandTotals ? formatCurrencyINR(grandTotals.totalAmount) : '—'}
               valueStyle={{ color: '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card className="spt-kpi-card spt-kpi-green" size="small">
+          <Card loading={reportLoading || (!grandTotals && !reportError)} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Grand Total Paid</span>}
-              value={formatCurrencyINR(grandTotals?.paid || 0)}
+              value={grandTotals ? formatCurrencyINR(grandTotals.paid) : '—'}
               valueStyle={{ color: '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card className={`spt-kpi-card ${(grandTotals?.pending || 0) > 0 ? 'spt-kpi-amber' : 'spt-kpi-green'}`} size="small">
+          <Card loading={reportLoading || (!grandTotals && !reportError)} className={`spt-kpi-card ${(grandTotals?.pending || 0) > 0 ? 'spt-kpi-amber' : 'spt-kpi-green'}`} size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Net Vendor Pending</span>}
-              value={formatCurrencyINR(grandTotals?.pending || 0)}
+              value={grandTotals ? formatCurrencyINR(grandTotals.pending) : '—'}
               valueStyle={{ color: (grandTotals?.pending || 0) > 0 ? '#C58A2A' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card className="spt-kpi-card spt-kpi-teal" size="small">
+          <Card loading={reportLoading || (!grandTotals && !reportError)} className="spt-kpi-card spt-kpi-teal" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Trips / Vendors</span>}
-              value={`${grandTotals?.tripCount || 0} ${grandTotals?.tripCount === 1 ? 'trip' : 'trips'} / ${rows.length} ${rows.length === 1 ? 'vendor' : 'vendors'}`}
+              value={grandTotals ? `${grandTotals.tripCount} ${grandTotals.tripCount === 1 ? 'trip' : 'trips'} / ${rows.length} ${rows.length === 1 ? 'vendor' : 'vendors'}` : '—'}
               valueStyle={{ fontSize: 16, fontWeight: 700, color: '#2F6F73', fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

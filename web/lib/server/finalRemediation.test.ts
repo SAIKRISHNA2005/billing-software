@@ -560,4 +560,22 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
       expect(src).not.toMatch(/axios\.(patch|put|post|delete)\([\s\S]{0,200}\.catch\(\(\) => null\)/);
     }
   });
+
+  it('clarifies Daily Report draft vs processed bill labels, removes Vendor Report zero flash, and enables CSP Report-Only', () => {
+    const dailySrc = fs.readFileSync(path.join(RC, 'web/app/(app)/reports/daily/page.tsx'), 'utf8');
+    expect(dailySrc).toContain('Total Bills');
+    expect(dailySrc).toContain('Total Billing (Incl. Drafts)');
+    expect(dailySrc).toContain('processed ·');
+    expect(dailySrc).not.toContain('>Bills Processed</span>');
+
+    const vendorSrc = fs.readFileSync(path.join(RC, 'web/app/(app)/reports/vendor/page.tsx'), 'utf8');
+    expect(vendorSrc).toContain('useState(true)');
+    expect(vendorSrc).toContain('reportError');
+    expect(vendorSrc).toContain('Unable to load vendor report totals');
+    expect(vendorSrc).toContain('loading={reportLoading || (!grandTotals && !reportError)}');
+    expect(vendorSrc).toContain("grandTotals ? formatCurrencyINR(grandTotals.totalAmount) : '—'");
+
+    const nextCfg = fs.readFileSync(path.join(RC, 'web/next.config.mjs'), 'utf8');
+    expect(nextCfg).toContain('Content-Security-Policy-Report-Only');
+  });
 });

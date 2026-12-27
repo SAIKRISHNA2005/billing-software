@@ -97,6 +97,26 @@ export default function DailyReportPage() {
   const [selectedDate, setSelectedDate] = useState<dayjs.Dayjs>(dayjs());
   const [viewMode, setViewMode] = useState<string>('all');
   const [report, setReport] = useState<any>(null);
+
+  const billBreakdown = useMemo(() => {
+    const detail: any[] = Array.isArray(report?.billsDetail) ? report.billsDetail : [];
+    let draftCount = 0;
+    let processedCount = 0;
+    for (const b of detail) {
+      const status = String(b?.status || '').trim().toUpperCase();
+      const num = String(b?.billNumber || '').trim().toUpperCase();
+      if (status === 'DRAFT' || (!status && (num === 'DRAFT' || num === ''))) {
+        draftCount += 1;
+      } else {
+        processedCount += 1;
+      }
+    }
+    const totalCount = Number(report?.billsGenerated ?? detail.length ?? 0);
+    if (detail.length === 0 && totalCount > 0) {
+      return { totalCount, processedCount: totalCount, draftCount: 0, hasBreakdown: false };
+    }
+    return { totalCount, processedCount, draftCount, hasBreakdown: detail.length > 0 };
+  }, [report]);
   const [detailedEnquiries, setDetailedEnquiries] = useState<DailyReportEnquiryRow[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterLoadingType, setFilterLoadingType] = useState<string>('ALL');
@@ -1007,16 +1027,27 @@ export default function DailyReportPage() {
         <Col xs={24} sm={12} md={8} lg={4}>
           <Card loading={loading} className="spt-kpi-card spt-kpi-teal" size="small">
             <Statistic
-              title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Bills Processed</span>}
-              value={report?.billsGenerated || 0}
+              title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Bills</span>}
+              value={billBreakdown.totalCount}
               valueStyle={{ color: isDark ? '#38BDF8' : '#2F6F73', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
+            {billBreakdown.hasBreakdown && (
+              <div style={{ fontSize: 11, color: isDark ? '#A1A1AA' : '#5F6B73', marginTop: 4, fontWeight: 500 }}>
+                {billBreakdown.draftCount > 0
+                  ? `${billBreakdown.processedCount} processed · ${billBreakdown.draftCount} draft`
+                  : `${billBreakdown.processedCount} processed`}
+              </div>
+            )}
           </Card>
         </Col>
         <Col xs={24} sm={12} md={8} lg={4}>
           <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
-              title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Billing</span>}
+              title={
+                <span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>
+                  {billBreakdown.draftCount > 0 ? 'Total Billing (Incl. Drafts)' : 'Total Billing'}
+                </span>
+              }
               value={formatCurrencyINR(report?.totalBilling || 0)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
