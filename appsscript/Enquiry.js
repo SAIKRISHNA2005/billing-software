@@ -1126,18 +1126,35 @@ const EnquiryModule = {
       throw err;
     }
 
-    // Ignore orphan bill_items whose parent DRAFT bill is already soft-deleted (DEF-20261227-07
-    // backward compatibility for drafts deleted before Billing.deleteDraft soft-deleted items).
+    // Ignore orphan bill_items whose parent DRAFT bill is already soft-deleted in `bills`
+    // or moved to `billing-trashbin` by Trashbin.recordDeletion (which hard-deletes from `bills`).
+    // Active bills, PROCESSED bills (active or trashed), and unknown missing parents remain fail-closed. (DEF-20261227-07)
     const allBillsById = {};
     const allBillRows = SheetRepo.getAllRows('bills', true) || [];
     for (let bi = 0; bi < allBillRows.length; bi++) {
       allBillsById[String(allBillRows[bi].id)] = allBillRows[bi];
     }
+    const trashedBillsById = {};
+    try {
+      const trashedBillRows = SheetRepo.getAllRows('billing-trashbin', true) || [];
+      for (let ti = 0; ti < trashedBillRows.length; ti++) {
+        trashedBillsById[String(trashedBillRows[ti].id)] = trashedBillRows[ti];
+      }
+    } catch (e) {
+      // If trashbin sheet does not exist yet, remain fail-closed.
+    }
     const billItems = SheetRepo.getAllRows('bill_items', false).filter((it) => {
       if (it.enquiryId !== id || it.deletedAt) return false;
-      const parentBill = allBillsById[String(it.billId || '')];
+      const bid = String(it.billId || '');
+      const parentBill = allBillsById[bid];
       if (parentBill && String(parentBill.status || '').toUpperCase() === 'DRAFT' && Boolean(parentBill.deletedAt)) {
         return false;
+      }
+      if (!parentBill) {
+        const trashedBill = trashedBillsById[bid];
+        if (trashedBill && String(trashedBill.status || '').toUpperCase() === 'DRAFT') {
+          return false;
+        }
       }
       return true;
     });
