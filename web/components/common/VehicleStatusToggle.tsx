@@ -48,8 +48,12 @@ export const VehicleStatusToggle: React.FC<VehicleStatusToggleProps> = ({
         onChange(nextState);
       }
     } else if (syncGlobal) {
-      await syncedToggle(nextState);
+      const ok = await syncedToggle(nextState);
       const vehLabel = vehicleNumber && vehicleNumber !== '-' ? `Vehicle ${vehicleNumber}` : 'Vehicle';
+      if (!ok) {
+        message.error(`Failed to update ${vehLabel} status on server. Reverted.`);
+        return;
+      }
       if (nextState) {
         message.success(`${vehLabel} toggled ON: Sent for work`);
       } else {

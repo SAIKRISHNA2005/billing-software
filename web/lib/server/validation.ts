@@ -152,11 +152,16 @@ export const VehicleStatusSchema = z
   .object({
     vehicleId: NonEmptyString.optional(),
     id: NonEmptyString.optional(),
+    enquiryId: NonEmptyString.optional(),
+    vehicleNumber: z.string().optional(),
     status: z.string().optional(),
     sentForWork: z.boolean().optional(),
+    expectedUpdatedAt: z.string().optional(),
+    expectedMovementUpdatedAt: z.string().optional(),
+    expectedVehicleUpdatedAt: z.string().optional(),
   })
   .passthrough()
-  .refine((v) => Boolean(v.vehicleId || v.id), 'vehicleId or id is required');
+  .refine((v) => Boolean(v.vehicleId || v.id || v.enquiryId), 'vehicleId, id, or enquiryId is required');
 
 /**
  * Parses a JSON body against a Zod schema safely.

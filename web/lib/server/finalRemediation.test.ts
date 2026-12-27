@@ -483,4 +483,81 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
     vi.doUnmock('@/lib/server/appsScriptClient');
     vi.doUnmock('@/lib/server/session');
   });
+
+  it('accepts Daily Report enquiryId-only POST /api/vehicles/status and propagates 409 on movement OCC conflict', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/server/session', () => ({ getSessionToken: vi.fn(async () => 'tok-valid') }));
+    const callSpy = vi.fn<(action: string, payload?: any, token?: string | null) => Promise<any>>(async (action: string) => {
+      if (action === 'enquiry.get') {
+        return { success: true, data: { id: 'ENQ-DAILY-1', movement: { updatedAt: '2026-12-27T01:00:00.000Z' } } };
+      }
+      if (action === 'enquiry.updateMovement') {
+        return { success: true, data: { movementStatus: 'IN_TRANSIT' } };
+      }
+      return { success: true, data: {} };
+    });
+    vi.doMock('@/lib/server/appsScriptClient', async () => {
+      const actual = await vi.importActual<typeof import('./appsScriptClient')>('./appsScriptClient');
+      return { ...actual, callAppsScript: callSpy };
+    });
+
+    const { POST } = await import('@/app/api/vehicles/status/route');
+    const dailyReq = new Request('http://localhost/api/vehicles/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleNumber: 'TN04AB1234', sentForWork: true, enquiryId: 'ENQ-DAILY-1' }),
+    });
+    const dailyRes = await POST(dailyReq as any);
+    expect(dailyRes.status).toBe(200);
+    expect(callSpy).toHaveBeenCalledWith(
+      'enquiry.updateMovement',
+      expect.objectContaining({
+        id: 'ENQ-DAILY-1',
+        movement: { movementStatus: 'IN_TRANSIT', expectedUpdatedAt: '2026-12-27T01:00:00.000Z' },
+      }),
+      'tok-valid'
+    );
+
+    // Confirm PATCH /api/enquiries/[id]/movement returns 409 on CONCURRENCY_CONFLICT instead of 400
+    callSpy.mockReset();
+    callSpy.mockResolvedValue({
+      success: false,
+      data: null,
+      message: 'Concurrency conflict',
+      errors: [{ code: 'CONCURRENCY_CONFLICT', message: 'Record modified by another user' }],
+    });
+    const { PATCH } = await import('@/app/api/enquiries/[id]/movement/route');
+    const conflictReq = new Request('http://localhost/api/enquiries/ENQ-DAILY-1/movement', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ movementStatus: 'MOVED', expectedUpdatedAt: '2020-01-01T00:00:00.000Z' }),
+    });
+    const conflictRes = await PATCH(conflictReq as any, { params: Promise.resolve({ id: 'ENQ-DAILY-1' }) });
+    expect(conflictRes.status).toBe(409);
+
+    vi.doUnmock('@/lib/server/appsScriptClient');
+    vi.doUnmock('@/lib/server/session');
+  });
+
+  it('prevents false-success UI updates and rolls back localStorage on /api/vehicles/status failure', () => {
+    const toggleSrc = fs.readFileSync(path.join(RC, 'web/components/common/VehicleStatusToggle.tsx'), 'utf8');
+    expect(toggleSrc).toContain('const ok = await syncedToggle(nextState);');
+    expect(toggleSrc).toContain('if (!ok)');
+    expect(toggleSrc).toContain('message.error(');
+
+    const syncSrc = fs.readFileSync(path.join(RC, 'web/lib/utils/vehicleStatusSync.ts'), 'utf8');
+    expect(syncSrc).toContain('rollbackLocal()');
+    expect(syncSrc).toContain('res.data.success === false');
+
+    for (const rel of [
+      'web/app/(app)/enquiries/page.tsx',
+      'web/app/(app)/operations/pending/page.tsx',
+      'web/app/(app)/reports/daily/page.tsx',
+    ]) {
+      const src = fs.readFileSync(path.join(RC, rel), 'utf8');
+      expect(src).toContain('expectedUpdatedAt');
+      // Zero swallowed mutation catches
+      expect(src).not.toMatch(/axios\.(patch|put|post|delete)\([\s\S]{0,200}\.catch\(\(\) => null\)/);
+    }
+  });
 });

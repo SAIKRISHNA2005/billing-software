@@ -67,6 +67,7 @@ interface PendingRow {
     portOutTime?: string;
     movementStatus?: string;
     shippingStatus?: string;
+    updatedAt?: string;
   };
 }
 
@@ -99,24 +100,51 @@ export default function PendingJobsPage() {
   const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<Record<string, boolean>>({});
 
   const handleToggleVehicleStatus = async (rec: PendingRow, newStatus: boolean) => {
+    const hadPrev = Object.prototype.hasOwnProperty.call(vehicleStatusOverrides, rec.id);
+    const prevVal = vehicleStatusOverrides[rec.id];
     setVehicleStatusOverrides((prev) => ({
       ...prev,
       [rec.id]: newStatus,
     }));
 
-    if (newStatus) {
-      message.success(`Vehicle ${rec.vehicleNumber ? rec.vehicleNumber + ' ' : ''}marked as sent for work!`);
-    } else {
-      message.info(`Vehicle marked as not sent for work.`);
-    }
+    const revert = () => {
+      setVehicleStatusOverrides((prev) => {
+        const next = { ...prev };
+        if (hadPrev) next[rec.id] = prevVal;
+        else delete next[rec.id];
+        return next;
+      });
+    };
 
     try {
-      await axios.patch(`/api/enquiries/${rec.id}/movement`, {
+      let expectedUpdatedAt = rec.movement?.updatedAt;
+      if (!expectedUpdatedAt) {
+        const enqRes = await axios.get(`/api/enquiries/${rec.id}`);
+        const enqData = enqRes.data?.data;
+        expectedUpdatedAt = enqData?.movement?.updatedAt || enqData?.updatedAt;
+      }
+      if (!expectedUpdatedAt) {
+        throw new Error('Movement version token is unavailable. Please refresh and retry.');
+      }
+
+      const res = await axios.patch(`/api/enquiries/${rec.id}/movement`, {
         movementStatus: newStatus ? 'MOVED' : 'NOT_MOVED',
         shippingStatus: newStatus ? 'IN_PROGRESS' : 'PENDING',
-      }).catch(() => null);
-    } catch {
-      // non-blocking
+        expectedUpdatedAt,
+      });
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || 'Failed to update vehicle movement status');
+      }
+
+      if (newStatus) {
+        message.success(`Vehicle ${rec.vehicleNumber ? rec.vehicleNumber + ' ' : ''}marked as sent for work!`);
+      } else {
+        message.info(`Vehicle marked as not sent for work.`);
+      }
+      fetchPendingJobs();
+    } catch (err: any) {
+      revert();
+      message.error(err?.response?.data?.message || err?.message || 'Failed to update vehicle status');
     }
   };
 

@@ -156,6 +156,23 @@ export default function DailyReportPage() {
     if (!selectedRow) return;
     setSavingRecord(true);
     try {
+      let movExpectedUpdatedAt: string | undefined = selectedRow.movementUpdatedAt;
+      let enqExpectedUpdatedAt: string | undefined = selectedRow.updatedAt;
+      if (!movExpectedUpdatedAt || !enqExpectedUpdatedAt) {
+        const latestRes = await axios.get(`/api/enquiries/${selectedRow.id}`);
+        const latest = latestRes.data?.data;
+        const latestEnq = latest?.enquiry || latest;
+        if (!movExpectedUpdatedAt) {
+          movExpectedUpdatedAt = latest?.movement?.updatedAt || latestEnq?.movement?.updatedAt || latestEnq?.updatedAt;
+        }
+        if (!enqExpectedUpdatedAt) {
+          enqExpectedUpdatedAt = latestEnq?.updatedAt;
+        }
+      }
+      if (!movExpectedUpdatedAt || !enqExpectedUpdatedAt) {
+        throw new Error('Record version token is unavailable. Please refresh the Daily Report and retry.');
+      }
+
       const movPayload = {
         companyInTime: values.companyIn,
         companyOutTime: values.companyOut,
@@ -165,8 +182,12 @@ export default function DailyReportPage() {
         portOutTime: values.portOut,
         movementStatus: values.movementStatus,
         shippingStatus: values.shippingStatus,
+        expectedUpdatedAt: movExpectedUpdatedAt,
       };
-      await axios.patch(`/api/enquiries/${selectedRow.id}/movement`, movPayload).catch(() => null);
+      const movRes = await axios.patch(`/api/enquiries/${selectedRow.id}/movement`, movPayload);
+      if (!movRes.data?.success) {
+        throw new Error(movRes.data?.message || 'Failed to update movement details');
+      }
 
       const existingContainers = extractContainersFromEnquiry({
         comments: selectedRow.rawComments || selectedRow.comments || '',
@@ -178,14 +199,18 @@ export default function DailyReportPage() {
         advanceAmount: values.advance,
         remarks: cleanEnquiryComments(values.comments),
         comments: serializedComments,
+        expectedUpdatedAt: enqExpectedUpdatedAt,
       };
-      await axios.put(`/api/enquiries/${selectedRow.id}`, enqPayload).catch(() => null);
+      const enqRes = await axios.put(`/api/enquiries/${selectedRow.id}`, enqPayload);
+      if (!enqRes.data?.success) {
+        throw new Error(enqRes.data?.message || 'Failed to update enquiry details');
+      }
 
       message.success('Consignment record updated successfully');
       setDetailModalOpen(false);
       fetchDailyReport(selectedDate, viewMode);
-    } catch {
-      message.error('Failed to update consignment record');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || err?.message || 'Failed to update consignment record');
     } finally {
       setSavingRecord(false);
     }
@@ -248,6 +273,8 @@ export default function DailyReportPage() {
             shippingStatus: be.shippingStatus || movObj.shippingStatus || 'PENDING',
             rawComments: be.comments || mv.comments || mv.remarks || '',
             comments: cleanEnquiryComments(be.comments || mv.comments || mv.remarks || '') || '-',
+            updatedAt: mv.updatedAt || be.updatedAt,
+            movementUpdatedAt: movObj.updatedAt || be.movementUpdatedAt,
           };
         });
 
@@ -286,6 +313,8 @@ export default function DailyReportPage() {
               containerNo: mv.containerNumber,
               stage: mv.stage,
               freightAmount: mv.freightAmount || 0,
+              updatedAt: mv.updatedAt,
+              movementUpdatedAt: movObj.updatedAt,
             });
           }
         });

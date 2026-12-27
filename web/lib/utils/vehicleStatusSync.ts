@@ -83,10 +83,18 @@ export async function setVehicleWorkStatus(
   const norm = normalizeVehicleNumber(vehicleNumber);
   if (!norm) return false;
 
+  // Snapshot prior override so we can revert cleanly if backend rejects/fails
+  let hadPrevious = false;
+  let previousValue: boolean | undefined;
+
   // 1. Update localStorage
   if (typeof window !== 'undefined') {
     try {
       const current = getAllVehicleOverrides();
+      if (Object.prototype.hasOwnProperty.call(current, norm)) {
+        hadPrevious = true;
+        previousValue = current[norm];
+      }
       current[norm] = sentForWork;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
     } catch {
@@ -103,17 +111,43 @@ export async function setVehicleWorkStatus(
     window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME, { detail }));
   }
 
-  // 3. Persist to Backend API in background
+  const rollbackLocal = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const current = getAllVehicleOverrides();
+      if (hadPrevious && previousValue !== undefined) {
+        current[norm] = previousValue;
+      } else {
+        delete current[norm];
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+    } catch {
+      // Storage quota or disabled
+    }
+    const revertDetail: VehicleStatusEventDetail = {
+      vehicleNumber: norm,
+      sentForWork: previousValue !== undefined ? previousValue : !sentForWork,
+      sourceId: options?.enquiryId || options?.vehicleId,
+      timestamp: Date.now(),
+    };
+    window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME, { detail: revertDetail }));
+  };
+
+  // 3. Persist to Backend API
   try {
-    await axios.post('/api/vehicles/status', {
+    const res = await axios.post('/api/vehicles/status', {
       vehicleNumber: norm,
       sentForWork,
       enquiryId: options?.enquiryId,
       vehicleId: options?.vehicleId,
     });
+    if (res?.data && res.data.success === false) {
+      rollbackLocal();
+      return false;
+    }
     return true;
   } catch {
-    // If backend offline, local state remains consistent
+    rollbackLocal();
     return false;
   }
 }
