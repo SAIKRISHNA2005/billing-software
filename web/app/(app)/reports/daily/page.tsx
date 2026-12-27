@@ -997,39 +997,39 @@ export default function DailyReportPage() {
 
       {/* Existing KPI Summary Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-steel" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-steel" size="small" style={{ height: '100%' }}>
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Enquiries</span>}
               value={report?.totalEnquiries || 0}
-              valueStyle={{ color: isDark ? '#FFFFFF' : '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#FFFFFF' : '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(16px, 1.35vw, 22px)' }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small" style={{ height: '100%' }}>
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Completed Jobs</span>}
               value={report?.completedJobs || 0}
-              valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(16px, 1.35vw, 22px)' }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-amber" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-amber" size="small" style={{ height: '100%' }}>
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Pending Pipeline</span>}
               value={report?.pendingJobs || 0}
-              valueStyle={{ color: isDark ? '#FBBF24' : '#C58A2A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#FBBF24' : '#C58A2A', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(16px, 1.35vw, 22px)' }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-teal" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-teal" size="small" style={{ height: '100%' }}>
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Bills</span>}
               value={billBreakdown.totalCount}
-              valueStyle={{ color: isDark ? '#38BDF8' : '#2F6F73', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#38BDF8' : '#2F6F73', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(16px, 1.35vw, 22px)' }}
             />
             {billBreakdown.hasBreakdown && (
               <div style={{ fontSize: 11, color: isDark ? '#A1A1AA' : '#5F6B73', marginTop: 4, fontWeight: 500 }}>
@@ -1040,8 +1040,8 @@ export default function DailyReportPage() {
             )}
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-green" size="small" style={{ height: '100%' }}>
             <Statistic
               title={
                 <span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>
@@ -1049,16 +1049,16 @@ export default function DailyReportPage() {
                 </span>
               }
               value={formatCurrencyINR(report?.totalBilling || 0)}
-              valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(14px, 1.15vw, 19px)', whiteSpace: 'nowrap' }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8} lg={4}>
-          <Card loading={loading} className="spt-kpi-card spt-kpi-red" size="small">
+        <Col xs={24} sm={12} md={8} lg={8} xl={4}>
+          <Card loading={loading} className="spt-kpi-card spt-kpi-red" size="small" style={{ height: '100%' }}>
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Expenses</span>}
               value={formatCurrencyINR(report?.totalExpenses || 0)}
-              valueStyle={{ color: isDark ? '#F87171' : '#A8473C', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+              valueStyle={{ color: isDark ? '#F87171' : '#A8473C', fontWeight: 700, fontVariantNumeric: 'tabular-nums', fontSize: 'clamp(14px, 1.15vw, 19px)', whiteSpace: 'nowrap' }}
             />
           </Card>
         </Col>

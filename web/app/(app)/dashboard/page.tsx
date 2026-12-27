@@ -1232,11 +1232,20 @@ export default function DashboardPage() {
         <Col xs={24} lg={12}>
           <Card
             title={
-              <Space>
+              <Space wrap size={6} style={{ maxWidth: '100%', minWidth: 0 }}>
                 <WalletOutlined style={{ color: isDark ? '#FBBF24' : '#C58A2A' }} />
-                <span style={{ fontSize: 14 }}>Operational Expenses Breakdown (Loading vs General)</span>
+                <span style={{ fontSize: 14, whiteSpace: 'normal', lineHeight: 1.3 }}>
+                  Operational Expenses Breakdown (Loading vs General)
+                </span>
               </Space>
             }
+            styles={{
+              header: {
+                flexWrap: 'wrap',
+                gap: 8,
+                paddingBlock: 12,
+              },
+            }}
             extra={
               <Space size={8}>
                 <Link href="/expenses/loading" style={{ fontSize: 12.5, color: isDark ? '#60A5FA' : '#17324D' }}>Loading</Link>

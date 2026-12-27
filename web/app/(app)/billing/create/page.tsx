@@ -259,6 +259,7 @@ export default function CreateBillPage() {
   });
 
   const handleSaveDraft = async () => {
+    if (submitting) return;
     setSubmitting(true);
     try {
       const values = await form.validateFields();
@@ -300,6 +301,7 @@ export default function CreateBillPage() {
       okText: 'Process & Generate Bill Number',
       okType: 'primary',
       onOk: async () => {
+        if (submitting) return;
         setSubmitting(true);
         try {
           const values = await form.validateFields();

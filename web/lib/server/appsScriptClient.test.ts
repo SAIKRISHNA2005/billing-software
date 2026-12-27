@@ -98,7 +98,7 @@ describe('getHttpStatusForApiResponse', () => {
     ).toBe(400);
   });
 
-  it('maps INTERNAL_ERROR and backend connection/misconfiguration errors to HTTP 500', () => {
+  it('maps INTERNAL_ERROR to 500, BACKEND_CONNECTION_ERROR/INVALID_JSON_RESPONSE/APPS_SCRIPT_404 to 502, and APPS_SCRIPT_TIMEOUT to 504', () => {
     expect(
       getHttpStatusForApiResponse({
         success: false,
@@ -112,10 +112,37 @@ describe('getHttpStatusForApiResponse', () => {
       getHttpStatusForApiResponse({
         success: false,
         data: null,
+        message: 'Apps Script request timed out after 20000ms',
+        errors: [{ code: 'APPS_SCRIPT_TIMEOUT', message: 'Apps Script request timed out after 20000ms' }],
+      })
+    ).toBe(504);
+
+    expect(
+      getHttpStatusForApiResponse({
+        success: false,
+        data: null,
         message: 'Failed to communicate with Google Apps Script backend: timeout',
         errors: [{ code: 'BACKEND_CONNECTION_ERROR', message: 'timeout' }],
       })
-    ).toBe(500);
+    ).toBe(504);
+
+    expect(
+      getHttpStatusForApiResponse({
+        success: false,
+        data: null,
+        message: 'Failed to communicate with Google Apps Script backend: ECONNRESET',
+        errors: [{ code: 'BACKEND_CONNECTION_ERROR', message: 'ECONNRESET' }],
+      })
+    ).toBe(502);
+
+    expect(
+      getHttpStatusForApiResponse({
+        success: false,
+        data: null,
+        message: 'Received invalid response from Google Apps Script backend.',
+        errors: [{ code: 'INVALID_JSON_RESPONSE', message: 'bad html' }],
+      })
+    ).toBe(502);
   });
 });
 
@@ -201,7 +228,7 @@ describe('F-21 cache: no-store and 52s wall-clock deadline enforcement', () => {
     const elapsed = Date.now() - start;
 
     expect(res.success).toBe(false);
-    expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
+    expect(res.errors?.[0]?.code).toBe('APPS_SCRIPT_TIMEOUT');
     // Attempt 1 (20s) + backoff (1.5s) + Attempt 2 (20s) + backoff (3s) + Attempt 3 (7.5s remaining >= 5s) = 52s cap!
     expect(elapsed).toBeLessThanOrEqual(52000);
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -234,7 +261,7 @@ describe('F-21 cache: no-store and 52s wall-clock deadline enforcement', () => {
     const res = await promise;
 
     expect(res.success).toBe(false);
-    expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
+    expect(res.errors?.[0]?.code).toBe('APPS_SCRIPT_TIMEOUT');
     expect(resolvedAt).toBeLessThanOrEqual(52000);
   });
 

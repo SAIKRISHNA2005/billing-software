@@ -102,6 +102,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
       const res = await apiClient.post<any>(`/enquiries/${enquiryId}/stage`, {
         toStage: 'COMPLETED',
         remarks: 'Fast-tracked to Completed for immediate billing',
+        ...(enquiry?.updatedAt ? { expectedUpdatedAt: enquiry.updatedAt } : {}),
       });
       if (res.data?.success) {
         message.success('Enquiry marked as Completed (Port operations finished)! It is now available in Pending Bills.');
@@ -196,6 +197,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
       const res = await apiClient.post<any>(`/enquiries/${enquiryId}/stage`, {
         toStage: nextStageConfig.key,
         remarks: `Advanced to ${nextStageConfig.title}`,
+        ...(enquiry?.updatedAt ? { expectedUpdatedAt: enquiry.updatedAt } : {}),
       });
 
       if (res.data.success) {
@@ -222,6 +224,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
       const res = await apiClient.post<any>(`/enquiries/${enquiryId}/stage`, {
         toStage: prevStageConfig.key,
         remarks: remarks || `Moved back to ${prevStageConfig.title}`,
+        ...(enquiry?.updatedAt ? { expectedUpdatedAt: enquiry.updatedAt } : {}),
       });
 
       if (res.data.success) {
@@ -245,22 +248,33 @@ export const StageStepper: React.FC<StageStepperProps> = ({
   return (
     <Card style={{ marginBottom: 24, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
       {/* 7-Stage Visual Stepper */}
-      <Steps
-        current={safeCurrentIndex}
-        size="small"
-        items={STAGES_CONFIG.map((stage, idx) => {
-          let status: 'wait' | 'process' | 'finish' = 'wait';
-          if (idx < safeCurrentIndex) status = 'finish';
-          else if (idx === safeCurrentIndex) status = 'process';
+      <div className="spt-stage-stepper" style={{ width: '100%', overflowX: 'auto', marginBottom: 24 }}>
+        <Steps
+          current={safeCurrentIndex}
+          size="small"
+          labelPlacement="vertical"
+          responsive
+          items={STAGES_CONFIG.map((stage, idx) => {
+            let status: 'wait' | 'process' | 'finish' = 'wait';
+            if (idx < safeCurrentIndex) status = 'finish';
+            else if (idx === safeCurrentIndex) status = 'process';
 
-          return {
-            title: stage.title,
-            description: stage.description,
-            status,
-          };
-        })}
-        style={{ marginBottom: 24 }}
-      />
+            return {
+              title: (
+                <span style={{ whiteSpace: 'normal', overflowWrap: 'break-word', lineHeight: 1.25, display: 'inline-block' }}>
+                  {stage.title}
+                </span>
+              ),
+              description: (
+                <span style={{ whiteSpace: 'normal', overflowWrap: 'break-word', lineHeight: 1.25, display: 'inline-block' }}>
+                  {stage.description}
+                </span>
+              ),
+              status,
+            };
+          })}
+        />
+      </div>
 
       {/* Action Controls & Stage Indicators */}
       <div

@@ -579,3 +579,48 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
     expect(nextCfg).toContain('Content-Security-Policy-Report-Only');
   });
 });
+
+
+describe('Final Defect Closure — DEF-20261227-01/02/03/05 & TC-BILL-03 Guards', () => {
+  it('applies responsive clamp padding to Daily Report KPI cards (DEF-20261227-01)', () => {
+    const src = fs.readFileSync(path.join(RC, 'web/app/(app)/reports/daily/page.tsx'), 'utf8');
+    expect(src).toContain('xl={4}');
+    expect(src).toContain("clamp(14px, 1.15vw, 19px)");
+    expect(src).toContain("whiteSpace: 'nowrap'");
+  });
+
+  it('uses vertical wrapping layout and forwards expectedUpdatedAt in StageStepper (DEF-20261227-02)', () => {
+    const src = fs.readFileSync(path.join(RC, 'web/components/enquiry/StageStepper.tsx'), 'utf8');
+    expect(src).toContain('labelPlacement="vertical"');
+    expect(src).toContain("overflowWrap: 'break-word'");
+    expect(src).toContain('expectedUpdatedAt: enquiry.updatedAt');
+  });
+
+  it('wraps Operational Expenses Breakdown heading cleanly on mobile Dashboard (DEF-20261227-03)', () => {
+    const src = fs.readFileSync(path.join(RC, 'web/app/(app)/dashboard/page.tsx'), 'utf8');
+    expect(src).toContain('Operational Expenses Breakdown (Loading vs General)');
+    expect(src).toContain('wrap size={6}');
+    expect(src).toContain("flexWrap: 'wrap'");
+  });
+
+  it('standardizes timeout (504) and backend (502) statuses and removes unsafe stage fallback write (DEF-20261227-05)', () => {
+    const clientSrc = fs.readFileSync(path.join(RC, 'web/lib/server/appsScriptClient.ts'), 'utf8');
+    expect(clientSrc).toContain("APPS_SCRIPT_TIMEOUT");
+    expect(clientSrc).toContain('return 504;');
+    expect(clientSrc).toContain('return 502;');
+
+    const loginSrc = fs.readFileSync(path.join(RC, 'web/app/api/auth/login/route.ts'), 'utf8');
+    expect(loginSrc).toContain('getHttpStatusForApiResponse(result)');
+
+    const stageSrc = fs.readFileSync(path.join(RC, 'web/app/api/enquiries/[id]/stage/route.ts'), 'utf8');
+    expect(stageSrc).toContain('expectedUpdatedAt: body.expectedUpdatedAt');
+    expect(stageSrc).not.toContain("callAppsScript(\n        'enquiry.update'");
+    expect(stageSrc).not.toContain("'enquiry.update'");
+  });
+
+  it('guards Create Bill Save Draft and Process Bill against double submissions (TC-BILL-03)', () => {
+    const createSrc = fs.readFileSync(path.join(RC, 'web/app/(app)/billing/create/page.tsx'), 'utf8');
+    const guards = createSrc.match(/if \(submitting\) return;/g) || [];
+    expect(guards.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -60,18 +60,32 @@ export function getHttpStatusForApiResponse<T = unknown>(result: ApiResponse<T>)
   }
 
   if (
+    code === 'APPS_SCRIPT_TIMEOUT' ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline exceeded')
+  ) {
+    return 504;
+  }
+
+  if (
+    code === 'BACKEND_CONNECTION_ERROR' ||
+    code === 'INVALID_JSON_RESPONSE' ||
+    code === 'APPS_SCRIPT_404' ||
+    msg.includes('failed to communicate with google apps script')
+  ) {
+    return 502;
+  }
+
+  if (
     code === 'INTERNAL_ERROR' ||
     code === 'LEDGER_UNAVAILABLE' ||
     code === 'LEDGER_CORRUPT' ||
     code === 'JOURNAL_UNAVAILABLE' ||
     code === 'JOURNAL_CORRUPT' ||
     code === 'SECURITY_MISCONFIGURATION' ||
-    code === 'BACKEND_CONNECTION_ERROR' ||
-    code === 'INVALID_JSON_RESPONSE' ||
-    code === 'APPS_SCRIPT_404' ||
     msg.includes('unexpected server error') ||
     msg.includes('configuration error') ||
-    msg.includes('failed to communicate with google apps script') ||
     msg.includes('failed to connect to google sheet')
   ) {
     return 500;
@@ -283,10 +297,17 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
   }
 
   const errorMessage = lastError instanceof Error ? lastError.message : 'Unknown communication error';
+  const lowerMsg = errorMessage.toLowerCase();
+  const isTimeout =
+    lowerMsg.includes('timed out') ||
+    lowerMsg.includes('timeout') ||
+    lowerMsg.includes('deadline exceeded') ||
+    (lastError instanceof Error && lastError.name === 'AbortError');
+  const errorCode = isTimeout ? 'APPS_SCRIPT_TIMEOUT' : 'BACKEND_CONNECTION_ERROR';
   return {
     success: false,
     data: null,
     message: `Failed to communicate with Google Apps Script backend: ${errorMessage}`,
-    errors: [{ message: errorMessage, code: 'BACKEND_CONNECTION_ERROR' }],
+    errors: [{ message: errorMessage, code: errorCode }],
   };
 }

@@ -35,22 +35,10 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       id,
       toStage: body.toStage,
       remarks: body.remarks || '',
+      ...(body.expectedUpdatedAt ? { expectedUpdatedAt: body.expectedUpdatedAt } : {}),
     };
 
-    let result = (await callAppsScript('enquiry.moveStage', payload, sessionToken)) as any;
-    if (!result?.success && body.toStage === 'COMPLETED') {
-      result = (await callAppsScript(
-        'enquiry.update',
-        {
-          id,
-          patch: {
-            stage: 'COMPLETED',
-            completedAt: new Date().toISOString(),
-          },
-        },
-        sessionToken
-      )) as any;
-    }
+    const result = (await callAppsScript('enquiry.moveStage', payload, sessionToken)) as any;
     return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to transition enquiry stage';

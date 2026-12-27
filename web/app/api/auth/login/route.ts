@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callAppsScript } from '@/lib/server/appsScriptClient';
+import { callAppsScript, getHttpStatusForApiResponse } from '@/lib/server/appsScriptClient';
 import { SESSION_COOKIE_NAME } from '@/lib/server/session';
 
 const LoginSchema = z.object({
@@ -115,10 +115,17 @@ export async function POST(req: NextRequest) {
 
     if (!result.success || !result.data?.token) {
       const isBackendError = result.errors?.some(
-        (e) => e.code?.startsWith('APPS_SCRIPT_') || e.code === 'BACKEND_CONNECTION_ERROR'
+        (e) =>
+          e.code?.startsWith('APPS_SCRIPT_') ||
+          e.code === 'BACKEND_CONNECTION_ERROR' ||
+          e.code === 'INVALID_JSON_RESPONSE'
       );
       const isLocked = result.message?.toLowerCase().includes('locked');
-      const status = isBackendError ? 502 : isLocked ? 429 : 401;
+      const status = isBackendError
+        ? getHttpStatusForApiResponse(result)
+        : isLocked
+          ? 429
+          : 401;
 
       return NextResponse.json(
         {
