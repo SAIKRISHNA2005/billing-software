@@ -282,4 +282,33 @@ describe('F-21 cache: no-store and 52s wall-clock deadline enforcement', () => {
     expect(res.errors?.[0]?.code).toBe('BACKEND_CONNECTION_ERROR');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('gives heavy bill.create sagas up to 35s per attempt so 23s live writes do not spuriously abort at 20s (TC-BILL-03)', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      const sig = init?.signal as AbortSignal;
+      return new Promise<Response>((resolve, reject) => {
+        const done = setTimeout(() => {
+          resolve(
+            new Response(JSON.stringify({ success: true, data: { id: 'BIL-OK' }, message: 'OK', errors: [] }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          );
+        }, 23500);
+        sig.addEventListener('abort', () => {
+          clearTimeout(done);
+          reject(sig.reason || new Error('aborted'));
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const promise = callAppsScript('bill.create', { idempotencyKey: 'TEST-BILL-KEY-1234' }, 'sess-tok');
+    await vi.runAllTimersAsync();
+    const res = await promise;
+
+    expect(res.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

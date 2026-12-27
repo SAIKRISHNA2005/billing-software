@@ -182,7 +182,19 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
   const maxAttempts = isRetryableAppsScriptCall(action, payload) ? 3 : 1;
   const backoffDelays = [1500, 3000];
   const TOTAL_DEADLINE_MS = 52000; // Single wall-clock deadline below Vercel functions.maxDuration (60s)
-  const PER_ATTEMPT_TIMEOUT_MS = 20000; // Cap each individual outbound attempt at 20s
+  const actLower = String(action || '').trim().toLowerCase();
+  const isHeavySagaAction =
+    actLower === 'bill.create' ||
+    actLower === 'bill.process' ||
+    actLower === 'bill.update' ||
+    actLower === 'bill.deletedraft' ||
+    actLower.startsWith('backup.') ||
+    actLower.startsWith('reports.sync') ||
+    actLower.startsWith('export.');
+  // Measured live on Staging @63: bill.create=23.2s, bill.process=20.3s.
+  // Give heavy sagas up to 35s per attempt (still under the 52s total deadline & 60s Vercel cap)
+  // while keeping 20s fail-fast on lightweight calls like auth.me / health.
+  const PER_ATTEMPT_TIMEOUT_MS = isHeavySagaAction ? 35000 : 20000;
   const MIN_RETRY_REMAINING_MS = 5000; // Do not start a retry when <5s remain
   const deadlineAt = Date.now() + TOTAL_DEADLINE_MS;
 
