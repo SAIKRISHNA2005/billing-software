@@ -116,6 +116,7 @@ export default function EnquiriesListPage() {
   const [stage, setStage] = useState<string | undefined>();
   const [dateRange, setDateRange] = useState<[string, string] | null>(null);
   const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<Record<string, boolean>>({});
+  const [deleteTimeoutWarning, setDeleteTimeoutWarning] = useState<string | null>(null);
   const [hasBootstrapped, setHasBootstrapped] = useState(false);
 
   // Debounce search input (300ms) to avoid per-keystroke API storms and empty flashes
@@ -283,6 +284,7 @@ export default function EnquiriesListPage() {
       return;
     }
 
+    setDeleteTimeoutWarning(null);
     try {
       const qs = record.updatedAt
         ? `?expectedUpdatedAt=${encodeURIComponent(String(record.updatedAt))}`
@@ -303,9 +305,10 @@ export default function EnquiriesListPage() {
         err?.code === 'ECONNABORTED' ||
         !err?.response;
       if (isTimeoutOrNetwork) {
-        message.warning(
-          'Deletion timed out before confirmation. Refreshing the list to verify whether the enquiry was deleted—do not retry until you check.'
-        );
+        const warnMsg =
+          'Deletion timed out before confirmation. Refreshing the list to verify whether the enquiry was deleted—do not retry until you check.';
+        setDeleteTimeoutWarning(warnMsg);
+        message.warning({ content: warnMsg, duration: 8 });
         await queryClient.invalidateQueries({ queryKey: ['enquiries'] });
       } else {
         message.error(err.response?.data?.message || 'Failed to delete enquiry');
@@ -799,6 +802,17 @@ export default function EnquiriesListPage() {
       </Card>
 
       {/* ENQUIRIES DATA TABLE */}
+      {deleteTimeoutWarning && (
+        <Alert
+          type="warning"
+          showIcon
+          closable
+          onClose={() => setDeleteTimeoutWarning(null)}
+          style={{ marginBottom: 12 }}
+          message="Uncertain deletion outcome"
+          description={deleteTimeoutWarning}
+        />
+      )}
       {enquiriesQuery.isError && (
         <Alert
           type="error"

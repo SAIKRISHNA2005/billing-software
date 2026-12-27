@@ -97,7 +97,19 @@ describe('Final Exception Closure Regression Tests (2026-12-27)', () => {
       expect(clientSrc).toContain("actLower === 'enquiry.delete'");
       const enqUi = fs.readFileSync(path.join(process.cwd(), 'app/(app)/enquiries/page.tsx'), 'utf8');
       expect(enqUi).toContain('Deletion timed out before confirmation');
+      expect(enqUi).toContain('duration: 8');
+      expect(enqUi).toContain('deleteTimeoutWarning');
       expect(enqUi).toContain('expectedUpdatedAt=');
+    });
+
+    it('enforces permanent F-17 MOV-* rejection in reportSyncService and ReportingSync.js', () => {
+      const reportSync = fs.readFileSync(path.join(process.cwd(), 'lib/server/reportSyncService.ts'), 'utf8');
+      expect(reportSync).toContain('INVALID_ENQUIRY_ID_FOR_REPORT');
+      const movRoute = fs.readFileSync(path.join(process.cwd(), 'app/api/enquiries/[id]/movement/route.ts'), 'utf8');
+      expect(movRoute).toContain("callAppsScript('enquiry.get'");
+      const gasReporting = fs.readFileSync(path.join(process.cwd(), '../appsscript/ReportingSync.js'), 'utf8');
+      expect(gasReporting).toContain('DAILY_ORPHAN_MOV_ROW');
+      expect(gasReporting).toContain('cannot be written as _enquiryId in report workbooks');
     });
   });
 
