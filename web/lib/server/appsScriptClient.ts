@@ -188,6 +188,7 @@ export async function callAppsScript<TResult = unknown, TPayload = unknown>(
     actLower === 'bill.process' ||
     actLower === 'bill.update' ||
     actLower === 'bill.deletedraft' ||
+    actLower === 'enquiry.delete' ||
     actLower.startsWith('backup.') ||
     actLower.startsWith('reports.sync') ||
     actLower.startsWith('export.');

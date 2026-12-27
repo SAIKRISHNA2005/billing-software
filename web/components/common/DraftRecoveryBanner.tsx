@@ -81,7 +81,7 @@ export const DraftRecoveryBanner: React.FC<DraftRecoveryBannerProps> = ({
               : 'An unfinished draft was found on this device'
           }
           description={
-            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+            <Space direction="vertical" size={6} style={{ width: '100%', minWidth: 0 }}>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 Last saved locally:{' '}
                 {recoverableDraft.updatedAt
@@ -96,16 +96,14 @@ export const DraftRecoveryBanner: React.FC<DraftRecoveryBannerProps> = ({
                   Review the latest server values before saving so you do not overwrite another user&apos;s changes.
                 </Text>
               )}
-            </Space>
-          }
-          action={
-            <Space>
-              <Button size="small" type="primary" onClick={onResume}>
-                {hasServerConflict ? 'Load Draft to Review' : 'Resume Draft'}
-              </Button>
-              <Button size="small" onClick={onDiscard}>
-                Discard
-              </Button>
+              <Space wrap size={8} style={{ marginTop: 2 }}>
+                <Button size="small" type="primary" onClick={onResume}>
+                  {hasServerConflict ? 'Load Draft to Review' : 'Resume Draft'}
+                </Button>
+                <Button size="small" onClick={onDiscard}>
+                  Discard
+                </Button>
+              </Space>
             </Space>
           }
         />

@@ -74,6 +74,7 @@ interface EnquiryRow {
   shipmentDate?: string;
   stage: string;
   billId?: string;
+  updatedAt?: string;
   vehicleStatus?: boolean;
   movement?: {
     movementStatus?: string;
@@ -283,7 +284,10 @@ export default function EnquiriesListPage() {
     }
 
     try {
-      const res = await apiClient.delete<any>(`/enquiries/${id}`);
+      const qs = record.updatedAt
+        ? `?expectedUpdatedAt=${encodeURIComponent(String(record.updatedAt))}`
+        : '';
+      const res = await apiClient.delete<any>(`/enquiries/${id}${qs}`);
       if (res.data.success) {
         message.success(`Enquiry ${record.transactionNumber || id} deleted successfully`);
         await queryClient.invalidateQueries({ queryKey: ['enquiries'] });
@@ -291,7 +295,21 @@ export default function EnquiriesListPage() {
         message.error(res.data.message || 'Failed to delete enquiry');
       }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Failed to delete enquiry');
+      const status = err?.response?.status;
+      const errCode = err?.response?.data?.errors?.[0]?.code;
+      const isTimeoutOrNetwork =
+        status === 504 ||
+        errCode === 'APPS_SCRIPT_TIMEOUT' ||
+        err?.code === 'ECONNABORTED' ||
+        !err?.response;
+      if (isTimeoutOrNetwork) {
+        message.warning(
+          'Deletion timed out before confirmation. Refreshing the list to verify whether the enquiry was deleted—do not retry until you check.'
+        );
+        await queryClient.invalidateQueries({ queryKey: ['enquiries'] });
+      } else {
+        message.error(err.response?.data?.message || 'Failed to delete enquiry');
+      }
     }
   };
 

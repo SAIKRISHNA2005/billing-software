@@ -194,8 +194,9 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       return Upload.LIST_IGNORE;
     }
 
-    if (file.size > 25 * 1024 * 1024) {
-      message.error(`"${file.name}" exceeds the 25MB file size limit.`);
+    const MAX_WEB_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB safe raw limit under Vercel 4.5 MB base64 JSON cap
+    if (file.size > MAX_WEB_UPLOAD_BYTES) {
+      message.error(`"${file.name}" exceeds the 3 MB web upload limit (required by serverless request limits).`);
       return Upload.LIST_IGNORE;
     }
 
@@ -529,7 +530,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             className="ant-upload-hint"
             style={{ fontSize: 12, color: isDark ? '#A1A1AA' : '#64748B', margin: 0 }}
           >
-            Supports single or multi-file uploads (PDF up to 25MB per file). Files are securely stored in vehicle-specific Google Drive folders.
+            Supports single or multi-file uploads (PDF, JPEG, PNG, WEBP up to 3 MB per file via web upload). Files are securely stored in vehicle-specific Google Drive folders.
           </p>
         </Upload.Dragger>
 

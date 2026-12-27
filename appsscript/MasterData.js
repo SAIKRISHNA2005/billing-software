@@ -163,6 +163,17 @@ const MasterDataModule = {
       if (dup) {
         throw new Error('A vehicle with number "' + data.vehicleNumber + '" already exists.');
       }
+    } else if (entity === 'containers') {
+      if (!data.containerNumber || !String(data.containerNumber).trim()) {
+        throw new Error('Container number is required.');
+      }
+      data.containerNumber = String(data.containerNumber).trim().toUpperCase();
+      const dup = allRows.find(
+        (r) => this._norm(r.containerNumber) === this._norm(data.containerNumber)
+      );
+      if (dup) {
+        throw new Error('A Container with number "' + data.containerNumber + '" already exists.');
+      }
     } else if (entity === 'drivers') {
       if (!data.name || !String(data.name).trim()) throw new Error('Driver name is required.');
       data.phone = this._validateDriverPhone(data.phone);
@@ -250,6 +261,14 @@ const MasterDataModule = {
       );
       if (dup) {
         throw new Error('Another vehicle with number "' + patch.vehicleNumber + '" already exists.');
+      }
+    } else if (entity === 'containers' && patch.containerNumber) {
+      patch.containerNumber = String(patch.containerNumber).trim().toUpperCase();
+      const dup = allRows.find(
+        (r) => String(r.id) !== String(id) && this._norm(r.containerNumber) === this._norm(patch.containerNumber)
+      );
+      if (dup) {
+        throw new Error('Another Container with number "' + patch.containerNumber + '" already exists.');
       }
     } else if (entity === 'drivers') {
       if (patch.phone) {

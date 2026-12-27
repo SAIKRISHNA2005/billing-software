@@ -827,7 +827,7 @@ export default function DashboardPage() {
                   fontWeight: 600,
                 }}
               >
-                Manage Fleet ➔
+                Manage Fleet
               </Button>
             </Link>
           </div>

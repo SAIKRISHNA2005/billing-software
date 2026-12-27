@@ -10,7 +10,7 @@ interface RouteContext {
   }>;
 }
 
-const VALID_ENTITIES = ['companies', 'clients', 'vendors', 'vehicles', 'drivers'];
+const VALID_ENTITIES = ['companies', 'clients', 'vendors', 'vehicles', 'drivers', 'containers'];
 
 export async function GET(req: NextRequest, { params }: RouteContext) {
   try {
@@ -124,16 +124,44 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const __raw_body = await req.json();
+    const __parsed___raw_body = await parseJsonObject(req);
+    if (!__parsed___raw_body.ok) {
+      return NextResponse.json(__parsed___raw_body.body, { status: __parsed___raw_body.status });
+    }
+    const __raw_body = __parsed___raw_body.data;
     const __val_body = validateBody(__raw_body, MasterEntityPayloadSchema);
     if (!__val_body.ok) {
       return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
     }
     const body = __val_body.data as any;
-    const action = body.action === 'reactivate' ? `${entity}.reactivate` : `${entity}.deactivate`;
+    const rawAction = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    if (!rawAction) {
+      return NextResponse.json(
+        {
+          success: false,
+          data: null,
+          message:
+            'Missing required "action" field. Use { "action": "deactivate" } or { "action": "reactivate" }, or send HTTP PUT to update entity fields.',
+          errors: [{ field: 'action', code: 'VALIDATION_ERROR', message: 'action is required for PATCH requests' }],
+        },
+        { status: 400 }
+      );
+    }
+    if (rawAction !== 'deactivate' && rawAction !== 'reactivate') {
+      return NextResponse.json(
+        {
+          success: false,
+          data: null,
+          message: `Invalid action "${rawAction}". Allowed values: "deactivate", "reactivate".`,
+          errors: [{ field: 'action', code: 'VALIDATION_ERROR', message: 'Unsupported PATCH action' }],
+        },
+        { status: 400 }
+      );
+    }
+    const action = rawAction === 'reactivate' ? `${entity}.reactivate` : `${entity}.deactivate`;
     const result = await callAppsScript(action, { id }, sessionToken);
 
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to update status of master record';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });
