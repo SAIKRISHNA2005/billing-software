@@ -59,18 +59,50 @@ var ExportModule = (function () {
   }
 
   /**
+   * Neutralizes spreadsheet formula injection (CSV/Excel/Sheets) while preserving
+   * legitimate finite numbers (including negative decimals like -1250.50) and quoting
+   * all cells per RFC 4180.
+   */
+  function sanitizeCsvCell(value) {
+    if (value === null || value === undefined || value === '') {
+      return '""';
+    }
+    if (typeof value === 'number') {
+      return isFinite(value) ? '"' + String(value) + '"' : '""';
+    }
+    var s = String(value);
+    var isPlainNumeric = /^\s*-?\d+(?:\.\d+)?\s*$/.test(s);
+    if (!isPlainNumeric) {
+      var trimmedLead = s.replace(/^[ \t\r\n]+/, '');
+      var firstRaw = s.charAt(0);
+      var firstTrim = trimmedLead.charAt(0);
+      if (
+        firstRaw === '=' || firstRaw === '+' || firstRaw === '-' || firstRaw === '@' || firstRaw === '\t' || firstRaw === '\r' ||
+        firstTrim === '=' || firstTrim === '+' || firstTrim === '-' || firstTrim === '@'
+      ) {
+        s = "'" + s;
+      }
+    }
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  function serializeCsvRow(values) {
+    return values.map(sanitizeCsvCell).join(',') + '\n';
+  }
+
+  /**
    * Generates CSV report data string for any entity or report
    */
   function exportReportCsv(params) {
     params = params || {};
     var reportType = params.report || 'enquiries';
     var csvContent = '';
-    var filename = 'TMS_Report_' + reportType + '_' + new Date().toISOString().substring(0, 10) + '.csv';
+    var filename = 'TMS_Report_' + String(reportType).replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + new Date().toISOString().substring(0, 10) + '.csv';
 
     if (reportType === 'enquiries') {
       var enquiries = SheetRepoModule.getAllRows('enquiries').filter(function (e) { return !e.deletedAt; });
       var headers = ['Enquiry ID', 'Transaction No', 'Creation Date', 'Company ID', 'Client ID', 'Type', 'Vehicle No', 'Container No', 'Driver Phone', 'Stage', 'Freight Amount', 'Halting Amount'];
-      csvContent = headers.join(',') + '\n';
+      csvContent = serializeCsvRow(headers);
       enquiries.forEach(function (e) {
         var row = [
           e.id || '',
@@ -83,15 +115,15 @@ var ExportModule = (function () {
           e.containerNo || '',
           e.driverPhone || '',
           e.stage || '',
-          e.freightAmount || 0,
-          e.haltingAmount || 0
+          e.freightAmount !== undefined && e.freightAmount !== null && e.freightAmount !== '' ? e.freightAmount : 0,
+          e.haltingAmount !== undefined && e.haltingAmount !== null && e.haltingAmount !== '' ? e.haltingAmount : 0
         ];
-        csvContent += row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',') + '\n';
+        csvContent += serializeCsvRow(row);
       });
     } else if (reportType === 'bills') {
       var bills = SheetRepoModule.getAllRows('bills').filter(function (b) { return !b.deletedAt; });
       var bHeaders = ['Bill ID', 'Bill Number', 'Sequence', 'Financial Year', 'Status', 'Billing Date', 'Company ID', 'Client ID', 'Total Amount', 'Processed At'];
-      csvContent = bHeaders.join(',') + '\n';
+      csvContent = serializeCsvRow(bHeaders);
       bills.forEach(function (b) {
         var bRow = [
           b.id || '',
@@ -102,13 +134,13 @@ var ExportModule = (function () {
           b.billingDate || '',
           b.companyId || '',
           b.clientId || '',
-          b.totalAmount || 0,
+          b.totalAmount !== undefined && b.totalAmount !== null && b.totalAmount !== '' ? b.totalAmount : 0,
           b.processedAt || ''
         ];
-        csvContent += bRow.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',') + '\n';
+        csvContent += serializeCsvRow(bRow);
       });
     } else {
-      csvContent = 'Report Type,Exported Timestamp\n' + reportType + ',' + new Date().toISOString() + '\n';
+      csvContent = serializeCsvRow(['Report Type', 'Exported Timestamp']) + serializeCsvRow([reportType, new Date().toISOString()]);
     }
 
     AuditModule.writeAuditLog('export', reportType, 'EXPORT_REPORT_CSV', '', filename);
@@ -122,7 +154,8 @@ var ExportModule = (function () {
 
   return {
     exportMasterXlsx: exportMasterXlsx,
-    exportReportCsv: exportReportCsv
+    exportReportCsv: exportReportCsv,
+    sanitizeCsvCell: sanitizeCsvCell
   };
 })();
 

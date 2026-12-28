@@ -125,35 +125,6 @@ export default function DashboardPage() {
 
   const [mounted, setMounted] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const DEFAULT_VEHICLE_ALERT: VehicleAlertItem = {
-    vehicleId: 'v-tn04t5189',
-    vehicleNumber: 'TN04T5189',
-    ownerName: 'K DHARMARAJAN',
-    documentKey: 'nationalPermitValidUpTo',
-    documentLabel: 'National Permit Valid UpTo',
-    expiryDate: '2019-01-29',
-    daysRemaining: -2800,
-    isExpired: true,
-    vehicle: {
-      id: 'v-tn04t5189',
-      vehicleNumber: 'TN04T5189',
-      ownerName: 'K DHARMARAJAN',
-      registeringAuthority: 'CHENNAI (EAST) RTO, Tamil Nadu',
-      vehicleClass: 'Articulated Vehicle(HGV)',
-      fuelType: 'DIESEL',
-      emissionNorm: 'Not Available',
-      vehicleAge: '16 Years & 7 months',
-      hypothecated: 'No',
-      vehicleStatus: 'ACTIVE',
-      registrationDate: '2010-02-04',
-      fitnessValidUpTo: '2027-03-19',
-      taxValidUpTo: '2026-09-30',
-      insuranceValidUpTo: '2027-01-18',
-      puccValidUpTo: '2027-03-16',
-      permitValidUpTo: '2029-02-07',
-      nationalPermitValidUpTo: '2019-01-29',
-    },
-  };
 
   const [vehicleAlerts, setVehicleAlerts] = useState<VehicleAlertItem[]>([]);
   const [alertsLoadError, setAlertsLoadError] = useState<string | null>(null);

@@ -28,14 +28,24 @@ vi.mock('@/components/providers/ThemeContext', () => ({
   useTheme: () => ({ themeMode: 'light', isDark: false, toggleTheme: vi.fn() }),
 }));
 
-// Stub Recharts ResponsiveContainer in jsdom so charts mount cleanly without ResizeObserver errors
-vi.mock('recharts', async () => {
-  const actual = await vi.importActual<typeof import('recharts')>('recharts');
+// Stub Recharts primitives in jsdom so tests stay fast and avoid loading the full d3/SVG engine
+vi.mock('recharts', () => {
+  const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
+  const Empty = () => null;
   return {
-    ...actual,
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
       <div style={{ width: 600, height: 280 }}>{children}</div>
     ),
+    ComposedChart: Box,
+    BarChart: Box,
+    Bar: Empty,
+    Area: Empty,
+    Cell: Empty,
+    XAxis: Empty,
+    YAxis: Empty,
+    Tooltip: Empty,
+    CartesianGrid: Empty,
+    Legend: Empty,
   };
 });
 
