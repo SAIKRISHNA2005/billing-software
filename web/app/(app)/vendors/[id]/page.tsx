@@ -59,6 +59,7 @@ export default function VendorDetailPage() {
   const isDark = themeMode === 'dark';
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [vendor, setVendor] = useState<any>(null);
   const [tripsData, setTripsData] = useState<{
     trips: any[];
@@ -80,11 +81,16 @@ export default function VendorDetailPage() {
 
   const fetchVendorData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       // 1. Fetch vendor master info
       const vRes = await axios.get(`/api/master/vendors/${vendorId}`);
-      if (vRes.data.success && vRes.data.data) {
+      if (vRes.data?.success && vRes.data?.data) {
         setVendor(vRes.data.data);
+      } else {
+        setVendor(null);
+        setLoadError(vRes.data?.message || `Vendor "${vendorId}" not found.`);
+        return;
       }
 
       // 2. Fetch vendor trips, payments & balances
@@ -95,7 +101,10 @@ export default function VendorDetailPage() {
         message.error(tRes.data.message || 'Failed to load vendor trips');
       }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Error loading vendor details');
+      const msg = err.response?.data?.message || 'Error loading vendor details';
+      setVendor(null);
+      setLoadError(msg);
+      message.error(msg);
     } finally {
       setLoading(false);
     }
@@ -492,6 +501,27 @@ export default function VendorDetailPage() {
     );
   }
 
+  if (loadError || !vendor) {
+    return (
+      <div style={{ padding: '40px 0', maxWidth: 720, margin: '0 auto' }}>
+        <Card>
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Title level={4} style={{ margin: 0 }}>Vendor Not Found</Title>
+            <Text type="secondary">
+              {loadError || `Could not locate vendor with ID "${vendorId}".`}
+            </Text>
+            <Space>
+              <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => router.push('/vendors')}>
+                Back to Vendors
+              </Button>
+              <Button onClick={() => void fetchVendorData()}>Retry</Button>
+            </Space>
+          </Space>
+        </Card>
+      </div>
+    );
+  }
+
   const { totals } = tripsData;
 
   return (
@@ -502,7 +532,7 @@ export default function VendorDetailPage() {
           <Space align="center" size="middle">
             <Button
               icon={<ArrowLeftOutlined />}
-              onClick={() => router.push('/master/vendors')}
+              onClick={() => router.push('/vendors')}
             >
               Vendors
             </Button>

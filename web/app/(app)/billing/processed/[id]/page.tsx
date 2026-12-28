@@ -22,7 +22,8 @@ export default function ProcessedBillDetailPage() {
   const { themeMode } = useTheme();
   const isDark = themeMode === 'dark';
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [bill, setBill] = useState<any>(null);
 
   // PDF Modal State
@@ -39,15 +40,22 @@ export default function ProcessedBillDetailPage() {
 
   const fetchBillDetail = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await axios.get(`/api/billing/bills/${id}`);
-      if (res.data && res.data.success) {
+      if (res.data && res.data.success && res.data.data) {
         setBill(res.data.data);
       } else {
-        message.error(res.data?.message || 'Failed to fetch bill details');
+        const msg = res.data?.message || 'Bill not found';
+        setBill(null);
+        setLoadError(msg);
+        message.error(msg);
       }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Error loading bill');
+      const msg = err.response?.data?.message || 'Error loading bill';
+      setBill(null);
+      setLoadError(msg);
+      message.error(msg);
     } finally {
       setLoading(false);
     }
@@ -166,10 +174,34 @@ export default function ProcessedBillDetailPage() {
     }
   };
 
-  if (loading || !bill) {
+  if (loading) {
     return (
-      <div style={{ padding: 24, textAlign: 'center' }}>
-        <Text>Loading bill details...</Text>
+      <div style={{ padding: 48, textAlign: 'center' }}>
+        <Spin size="large" />
+        <div style={{ marginTop: 12 }}>
+          <Text>Loading bill details...</Text>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !bill) {
+    return (
+      <div style={{ padding: 24, maxWidth: 720, margin: '0 auto' }}>
+        <Card>
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Title level={4} style={{ margin: 0 }}>Bill Not Found</Title>
+            <Text type="secondary">
+              {loadError || `Could not locate processed bill with ID "${id}".`}
+            </Text>
+            <Space>
+              <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => router.push('/billing/processed')}>
+                Back to Processed Bills
+              </Button>
+              <Button onClick={() => void fetchBillDetail()}>Retry</Button>
+            </Space>
+          </Space>
+        </Card>
       </div>
     );
   }
