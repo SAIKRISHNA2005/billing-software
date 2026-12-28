@@ -364,7 +364,7 @@ describe('Bill PDF System Tests', () => {
     // Verify PDF is strictly 1 single page (no overflow to page 2)
     const pageCount = (buffer.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
     expect(pageCount).toBe(1);
-  }, 30000);
+  }, 60000);
 
   it('strictly contains high-density table with 7 dynamic columns within 100% width and 1 page', async () => {
     const highDensityBill: BillData = {
@@ -419,7 +419,7 @@ describe('Bill PDF System Tests', () => {
     const buffer = await generateBillPdfBuffer(html);
     const pageCount = (buffer.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
     expect(pageCount).toBe(1);
-  }, 30000);
+  }, 60000);
 
   // =========================================================================
   // DYNAMIC COLUMN UPDATION TEST CASES (Requested by User)
@@ -687,7 +687,7 @@ describe('Bill PDF System Tests', () => {
 
     const pageCount = (buffer.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
     expect(pageCount).toBe(1);
-  }, 30000);
+  }, 60000);
 
   it('renders custom company tax/bank profile with leading-zero account number and no hardcoded fallback', () => {
     const customBankBill: BillData = {

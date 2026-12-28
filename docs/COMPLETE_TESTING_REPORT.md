@@ -3,7 +3,7 @@
 
 **Execution Date**: October 5, 2026  
 **Environment**: Production Candidate (Next.js 14.2.35 + Google Apps Script V8 @39)  
-**Endpoint**: `https://script.google.com/macros/s/AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw/exec`  
+**Endpoint**: `https://script.google.com/macros/s/<APPS_SCRIPT_DEPLOYMENT_ID>/exec`  
 **Test Mode**: Real Live System Execution (Zero Mocking, Zero Faking)
 
 ---

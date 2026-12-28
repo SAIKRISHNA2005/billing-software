@@ -97,6 +97,8 @@ export interface BillData {
    */
   snapshotSource?: 'PERSISTED_BILL_ITEMS' | 'PERSISTED_BILL_HEADER_FALLBACK' | 'DRAFT_DERIVED_FROM_ENQUIRY';
   snapshotWarning?: string;
+  balanceReconciliationConflict?: boolean;
+  storedOutstandingAmount?: number;
   paymentStatus?: string;
 
   // Number to words

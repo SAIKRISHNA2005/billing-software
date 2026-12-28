@@ -398,7 +398,7 @@ npx @google/clasp deployments
 ```
 Identified Permanent Deployment ID:
 ```text
-AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw
+<APPS_SCRIPT_DEPLOYMENT_ID>
 ```
 
 #### Step 2: Push Code & Update Deployment In-Place
@@ -407,7 +407,7 @@ AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw
 npx @google/clasp push
 
 # 2. Deploy in-place to the permanent deployment ID
-npx @google/clasp deploy -i AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw -d "Perf: in-execution caching, request aggregation bootstrap, zero stale cache, and non-blocking sync"
+npx @google/clasp deploy -i <APPS_SCRIPT_DEPLOYMENT_ID> -d "Perf: in-execution caching, request aggregation bootstrap, zero stale cache, and non-blocking sync"
 ```
 * **Status**: Deployed successfully as **Version @39** under the permanent ID.
 
@@ -419,11 +419,11 @@ Both local development (`web/.env.local`) and production environments (Vercel / 
 
 ```env
 # Permanent Web App Execution Endpoint (Permanent ID: AKfycbxi...)
-APPS_SCRIPT_URL=https://script.google.com/macros/s/AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw/exec
-APPS_SCRIPT_EXEC_URL=https://script.google.com/macros/s/AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw/exec
+APPS_SCRIPT_URL=https://script.google.com/macros/s/<APPS_SCRIPT_DEPLOYMENT_ID>/exec
+APPS_SCRIPT_EXEC_URL=https://script.google.com/macros/s/<APPS_SCRIPT_DEPLOYMENT_ID>/exec
 
 # Shared Proxy Security Token
-APPS_SCRIPT_SHARED_SECRET=d6185168041949828d5ca6db78a85463
+APPS_SCRIPT_SHARED_SECRET=<REPLACE_WITH_SECURE_RANDOM_HEX_SECRET>
 
 # Cookie & Timezone Settings
 SESSION_COOKIE_NAME=tms_session
@@ -485,7 +485,7 @@ PROCESSED_BILLS_SPREADSHEET_ID="1ZhoTFFOARxJiTtnEKyuljFmgTmMWXdxTkVCkuBsH1Ug"
    ```bash
    cd appsscript
    npx @google/clasp push
-   npx @google/clasp deploy -i AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw -d "Description of changes"
+   npx @google/clasp deploy -i <APPS_SCRIPT_DEPLOYMENT_ID> -d "Description of changes"
    ```
    The backend update is live globally in under 5 seconds. **The deployment URL never changes**.
 

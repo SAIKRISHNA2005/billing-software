@@ -430,9 +430,9 @@ npx @google/clasp deployments
 You will see output similar to:
 ```text
 Found 14 deployments.
-- AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw @38 - Export direct download fallback v38
+- <APPS_SCRIPT_DEPLOYMENT_ID> @38 - Export direct download fallback v38
 ```
-Choose one deployment (e.g., `@38` ID: `AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw`) as your **Permanent Production Deployment**.
+Choose one deployment (e.g., `@38` ID: `<APPS_SCRIPT_DEPLOYMENT_ID>`) as your **Permanent Production Deployment**.
 
 #### Step 2: Update Code Using the `-i` Flag
 Whenever you modify Apps Script files (`Code.js`, `SheetRepo.js`, etc.) in the future:
@@ -441,7 +441,7 @@ Whenever you modify Apps Script files (`Code.js`, `SheetRepo.js`, etc.) in the f
 npx @google/clasp push
 
 # 2. Deploy IN-PLACE to the exact same deployment ID
-npx @google/clasp deploy -i AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw -d "Production update"
+npx @google/clasp deploy -i <APPS_SCRIPT_DEPLOYMENT_ID> -d "Production update"
 ```
 
 > **Result**: Google updates the script logic behind the **exact same URL**. The URL never changes, no `.env` files need updating, and no rebuild of the Next.js web app is required!
@@ -457,11 +457,11 @@ Set the permanent environment variables in the hosting platform's dashboard once
 
 ```env
 # Permanent Web App Execution Endpoint
-APPS_SCRIPT_URL="https://script.google.com/macros/s/AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw/exec"
-APPS_SCRIPT_EXEC_URL="https://script.google.com/macros/s/AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw/exec"
+APPS_SCRIPT_URL="https://script.google.com/macros/s/<APPS_SCRIPT_DEPLOYMENT_ID>/exec"
+APPS_SCRIPT_EXEC_URL="https://script.google.com/macros/s/<APPS_SCRIPT_DEPLOYMENT_ID>/exec"
 
 # Shared Proxy Security Token
-APPS_SCRIPT_SHARED_SECRET="d6185168041949828d5ca6db78a85463"
+APPS_SCRIPT_SHARED_SECRET="<REPLACE_WITH_SECURE_RANDOM_HEX_SECRET>"
 
 # Cookie & Timezone Settings
 SESSION_COOKIE_NAME="tms_session"
@@ -527,7 +527,7 @@ Use this checklist to optimize performance and finalize deployment:
 - [x] **Implement Single-Trip Bootstrapping**: Implemented `enquiries.bootstrap`, `bill.pending.bootstrap`, and `bill.processed.bootstrap` actions to combine table data + master lookups into 1 roundtrip.
 - [x] **Zero Stale Caching**: Eliminated harmful static server memory TTL caches in API routes to guarantee 100% real-time accuracy with live Excel and direct edits.
 - [x] **Event-Driven Master Cache**: Added `masterCache.ts` on client to eliminate repetitive master polling while ensuring instant cache invalidation on any mutation or refresh.
-- [x] **Lock In Permanent Deployment ID**: Locked deployment URL to permanent ID `AKfycbxiPJeOspruvKFctoOfkrkr462KhF9No2NdrFUZoB2YTLlK8jvHh9h-iZGYxfumoUGNOw` (@39) via `clasp deploy -i <DEPLOYMENT_ID>`.
+- [x] **Lock In Permanent Deployment ID**: Locked deployment URL to permanent ID `<APPS_SCRIPT_DEPLOYMENT_ID>` (@39) via `clasp deploy -i <DEPLOYMENT_ID>`.
 - [x] **Set Vercel Environment Variables**: Verified permanent deployment URL and Shared Secret are configured cleanly.
 
 ---

@@ -281,6 +281,14 @@ const PaymentsModule = (function () {
     }
 
     const bills = SheetRepo.getAllRows('bills');
+    const allBillPayments = SheetRepo.getAllRows('bill_payments') || [];
+    const paymentsByBillId = {};
+    allBillPayments.forEach(function (p) {
+      if (!p || p.deletedAt || !p.billId) return;
+      const key = String(p.billId);
+      if (!paymentsByBillId[key]) paymentsByBillId[key] = [];
+      paymentsByBillId[key].push(p);
+    });
     const today = new Date();
 
     const summary = {
@@ -299,13 +307,19 @@ const PaymentsModule = (function () {
     allClients.forEach(function (c) { clientLookup[c.id] = c.name; });
 
     bills.forEach(function (b) {
-      const billTotalPaise = FinanceUtils.parseOptionalStoredToPaise(b.totalAmount, { allowNegative: false });
-      const billPaidPaise = FinanceUtils.parseOptionalStoredToPaise(b.paidAmount, { allowNegative: false });
-      const pendingPaise = b.pendingAmount !== undefined && b.pendingAmount !== ''
-        ? FinanceUtils.parseOptionalStoredToPaise(b.pendingAmount, { allowNegative: false })
-        : b.outstandingAmount !== undefined && b.outstandingAmount !== ''
-        ? FinanceUtils.parseOptionalStoredToPaise(b.outstandingAmount, { allowNegative: false })
-        : Math.max(0, FinanceUtils.subPaise(billTotalPaise, billPaidPaise));
+      if (!b || b.deletedAt) return;
+      // Derive authoritative outstanding in integer paise from verified bill total and payment ledger
+      // (never coerce blank outstandingAmount to 0 and never blindly trust stale conflicting cached cells).
+      const billPayments = paymentsByBillId[String(b.id)] || [];
+      const hasCachedPaid = b.paidAmount !== undefined && b.paidAmount !== null && b.paidAmount !== '';
+      const computedTotals = FinanceUtils.computeBillTotals({
+        totalAmount: b.totalAmount,
+        taxAmount: b.taxAmount,
+        subtotal: b.subtotal,
+        payments: billPayments.length > 0 ? billPayments : (hasCachedPaid ? undefined : []),
+        paidAmount: billPayments.length === 0 && hasCachedPaid ? b.paidAmount : undefined,
+      });
+      const pendingPaise = computedTotals.pendingPaise;
       if (pendingPaise <= 0) return; // Only process unpaid/partial bills
 
       const rawDate = b.billingDate || b.billDate;

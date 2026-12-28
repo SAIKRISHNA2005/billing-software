@@ -807,9 +807,22 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     ? Math.max(0, toPaise(bill.subtotal))
     : Math.max(0, finalGrandTotalPaise - taxPaise);
   const paidPaise = Math.max(0, toPaise(bill.paidAmount));
-  const outstandingPaise = bill.outstandingAmount !== undefined && bill.outstandingAmount !== null && bill.outstandingAmount !== '' && Number.isFinite(Number(bill.outstandingAmount))
-    ? Math.max(0, toPaise(bill.outstandingAmount))
-    : Math.max(0, finalGrandTotalPaise - paidPaise);
+  // Always compute authoritative outstanding in integer paise from verified bill total - paid
+  // so blank cells never coerce to 0 and conflicting cached cells (e.g. BIL-10001) are flagged cleanly.
+  const computedOutstandingPaise = Math.max(0, finalGrandTotalPaise - paidPaise);
+  const hasStoredOutstanding =
+    bill.outstandingAmount !== undefined &&
+    bill.outstandingAmount !== null &&
+    bill.outstandingAmount !== '' &&
+    Number.isFinite(Number(bill.outstandingAmount));
+  const storedOutstandingPaise = hasStoredOutstanding ? Math.max(0, toPaise(bill.outstandingAmount)) : undefined;
+  const balanceReconciliationConflict =
+    hasStoredOutstanding && storedOutstandingPaise !== computedOutstandingPaise;
+  if (balanceReconciliationConflict) {
+    const conflictNote = `Stored outstandingAmount (₹${fromPaise(storedOutstandingPaise!)}) conflicts with computed balance (₹${fromPaise(computedOutstandingPaise)}). Using computed integer-paise balance.`;
+    snapshotWarning = snapshotWarning ? `${snapshotWarning} ${conflictNote}` : conflictNote;
+  }
+  const outstandingPaise = computedOutstandingPaise;
 
   const freightTotal = fromPaise(freightPaiseTotal);
   const otherChargesTotal = fromPaise(otherChargesPaiseTotal);
@@ -899,6 +912,8 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     snapshotSource,
     snapshotWarning,
+    balanceReconciliationConflict: balanceReconciliationConflict || undefined,
+    storedOutstandingAmount: storedOutstandingPaise !== undefined ? fromPaise(storedOutstandingPaise) : undefined,
     paymentStatus: bill.paymentStatus,
 
     totalInWords,

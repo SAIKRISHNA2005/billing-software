@@ -203,6 +203,7 @@ describe('Final Remediation — Backup Hardening, Drive Inventory & PDF Privacy'
       DAILY_REPORT_SPREADSHEET_ID: 'STG_WB_DAILY',
       COMPANY_REPORT_SPREADSHEET_ID: 'STG_WB_COMPANY',
       PROCESSED_BILLS_SPREADSHEET_ID: 'STG_WB_BILLS',
+      BACKUP_NOTIFICATION_EMAIL: 'ops-alerts@example.com',
     };
     const fakeFolder = {
       getName: () => 'Backups',
@@ -391,6 +392,7 @@ describe('Final Remediation — Backup Hardening, Drive Inventory & PDF Privacy'
       DAILY_REPORT_SPREADSHEET_ID: 'STG_WB_DAILY',
       COMPANY_REPORT_SPREADSHEET_ID: 'STG_WB_COMPANY',
       PROCESSED_BILLS_SPREADSHEET_ID: 'STG_WB_BILLS',
+      BACKUP_NOTIFICATION_EMAIL: 'ops-alerts@example.com',
     };
     const deps = {
       scriptId: stagingScriptId,

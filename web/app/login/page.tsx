@@ -44,7 +44,7 @@ export default function LoginPage() {
           const lng = position.coords.longitude;
           const accuracy = position.coords.accuracy;
 
-          let address = `Lat ${lat.toFixed(6)}, Lon ${lng.toFixed(6)}`;
+          let address = `Lat ${lat.toFixed(4)}, Lon ${lng.toFixed(4)}`;
 
           // Attempt OpenStreetMap reverse-geocoding for exact street / area address
           try {
@@ -88,7 +88,8 @@ export default function LoginPage() {
 
     const fallbackPromise = new Promise<{ address?: string; latitude?: number; longitude?: number; accuracy?: number } | null>((resolve) => {
       setTimeout(() => {
-        resolve({ address: 'Chennai, Tamil Nadu, India', latitude: 13.0827, longitude: 80.2707 });
+        // Never fabricate coordinates when browser geolocation times out or is unavailable.
+        resolve(null);
       }, 2000);
     });
 
@@ -116,10 +117,7 @@ export default function LoginPage() {
     setLoading(true);
     setErrorMessage(null);
     try {
-      let loc = gpsData;
-      if (!loc && gpsStatus !== 'denied') {
-        loc = await acquireLocation();
-      }
+      const loc = gpsData;
 
       await login(values.email, values.password, {
         location: loc?.address,

@@ -14,7 +14,8 @@ var BackupModule = (function() {
   };
   var EXPECTED_FOLDER_NAME = 'Backups';
   var EXPECTED_PRODUCTION_FOLDER_NAME = 'TMS_PRODUCTION_PRE_DEPLOY_BACKUP_2026-12-03';
-  var BACKUP_OWNER_EMAIL = 'saikrishnaab12b319@gmail.com';
+  // Personal notification email removed; configure BACKUP_NOTIFICATION_EMAIL in Script Properties if email alerts are desired.
+  var BACKUP_OWNER_EMAIL = '';
   var RETENTION_LIMIT = 30;
   var BACKUP_TIMEZONE = 'Asia/Kolkata';
   var BACKUP_SCHEDULE_HOUR = 2; // 02:00 AM - 03:00 AM window
@@ -124,7 +125,12 @@ var BackupModule = (function() {
       for (var sIdx = 0; sIdx < WORKBOOK_KEYS.length; sIdx++) {
         _assertNotProductionId(rawWorkbooks[WORKBOOK_KEYS[sIdx]], WORKBOOK_KEYS[sIdx]);
       }
-      var rawEmailS = String(props.getProperty('BACKUP_NOTIFICATION_EMAIL') || BACKUP_OWNER_EMAIL).trim();
+      var rawEmailS = String(props.getProperty('BACKUP_NOTIFICATION_EMAIL') || '').trim();
+      if (rawEmailS && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmailS)) {
+        var emErrS = new Error('BACKUP_CONFIG_INVALID: Staging BACKUP_NOTIFICATION_EMAIL must be empty or a valid email address.');
+        emErrS.code = 'BACKUP_CONFIG_INVALID';
+        throw emErrS;
+      }
       var rawRetS = props.getProperty('BACKUP_RETENTION_LIMIT');
       var rawHourS = props.getProperty('BACKUP_SCHEDULE_HOUR');
       notificationEmail = rawEmailS;
@@ -393,7 +399,9 @@ var BackupModule = (function() {
     // Least-privilege OAuth: optional email notification is skipped cleanly when unconfigured
     // or when script.send_mail scope is intentionally omitted. Audit log + backup_runs always record failures.
     if (!recipient) {
-      Logger.log('[BackupModule] Failure notification skipped (optional email disabled): ' + subject + ' | ' + body);
+      if (typeof Logger !== 'undefined' && Logger.log) {
+        Logger.log('[BackupModule] Failure notification skipped (optional email disabled): ' + subject + ' | ' + body);
+      }
       return { sent: false, skipped: true, reason: 'OPTIONAL_EMAIL_DISABLED', recipient: '' };
     }
     if (!env.mailApp || !env.mailApp.sendEmail) {
