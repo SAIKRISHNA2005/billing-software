@@ -389,14 +389,111 @@ var DriveBackupModule = (function () {
     };
   }
 
+  var DRIVE_BACKUP_TIMEZONE = 'Asia/Kolkata';
+  var DRIVE_BACKUP_SCHEDULE_HOUR = 3; // Staggered 03:00-04:00 IST after Sheets backup (02:00-03:00 IST)
+
+  /**
+   * Installs or deduplicates a single daily time-driven trigger for scheduledDriveBackupRunner().
+   * Uses the existing script.scriptapp scope (zero new OAuth scopes required).
+   */
+  function installDriveBackupTrigger(deps) {
+    var env = _getEnv(deps);
+    if (!env.scriptApp || typeof env.scriptApp.getProjectTriggers !== 'function') {
+      throw new Error('DRIVE_TRIGGER_UNAVAILABLE: ScriptApp trigger API is unavailable.');
+    }
+    var existing = env.scriptApp.getProjectTriggers();
+    var matching = [];
+    for (var i = 0; i < existing.length; i++) {
+      if (existing[i].getHandlerFunction() === 'scheduledDriveBackupRunner') {
+        matching.push(existing[i]);
+      }
+    }
+    var removedDuplicates = 0;
+    while (matching.length > 1) {
+      env.scriptApp.deleteTrigger(matching.pop());
+      removedDuplicates++;
+    }
+    var created = false;
+    if (matching.length === 0) {
+      env.scriptApp.newTrigger('scheduledDriveBackupRunner')
+        .timeBased()
+        .everyDays(1)
+        .atHour(DRIVE_BACKUP_SCHEDULE_HOUR)
+        .inTimezone(DRIVE_BACKUP_TIMEZONE)
+        .create();
+      created = true;
+    }
+    return {
+      installed: true,
+      handlerFunction: 'scheduledDriveBackupRunner',
+      timezone: DRIVE_BACKUP_TIMEZONE,
+      atHour: DRIVE_BACKUP_SCHEDULE_HOUR,
+      created: created,
+      alreadyExisted: matching.length === 1 && !created,
+      removedDuplicates: removedDuplicates,
+      triggerCount: 1,
+    };
+  }
+
+  /**
+   * Scheduled runner entrypoint for daily copy-only binary Drive backup.
+   * Reads source & destination IDs from Script Properties and refuses cross-environment writes.
+   */
+  function runScheduledDriveBackup(deps) {
+    var env = _getEnv(deps);
+    var props = (deps && deps.propertiesService)
+      ? deps.propertiesService.getScriptProperties()
+      : (typeof PropertiesService !== 'undefined' ? PropertiesService.getScriptProperties() : null);
+    if (!props) throw new Error('DRIVE_BACKUP_CONFIG_INVALID: Script Properties unavailable.');
+    var sourceRootId = String(props.getProperty('DOCUMENT_ROOT_FOLDER_ID') || '').trim();
+    var targetParentId = String(props.getProperty('BACKUP_FOLDER_ID') || '').trim();
+    if (!sourceRootId || !targetParentId) {
+      throw new Error('DRIVE_BACKUP_CONFIG_INVALID: Missing DOCUMENT_ROOT_FOLDER_ID or BACKUP_FOLDER_ID.');
+    }
+    var runningScriptId = (deps && deps.scriptId !== undefined)
+      ? String(deps.scriptId || '').trim()
+      : (env.scriptApp && typeof env.scriptApp.getScriptId === 'function' ? String(env.scriptApp.getScriptId() || '').trim() : '');
+    var allowProd = runningScriptId === PRODUCTION_SCRIPT_ID;
+    var lock = (deps && deps.lockService)
+      ? deps.lockService.getScriptLock()
+      : (typeof LockService !== 'undefined' ? LockService.getScriptLock() : null);
+    if (lock && !lock.tryLock(5000)) {
+      return { status: 'SKIPPED_LOCK_BUSY', runId: '', fileCount: 0, failedCount: 0 };
+    }
+    try {
+      return runBinaryDriveBackup({
+        sourceRootId: sourceRootId,
+        targetParentId: targetParentId,
+        runningScriptId: runningScriptId,
+        allowProductionRead: allowProd,
+      }, deps);
+    } finally {
+      if (lock) {
+        try { lock.releaseLock(); } catch (e) { /* ignore lock release warning */ }
+      }
+    }
+  }
+
   return {
     MANIFEST_SCHEMA: MANIFEST_SCHEMA,
     PRODUCTION_DOCS_ROOT_ID: PRODUCTION_DOCS_ROOT_ID,
     SUPPORTED_MIME_TYPES: SUPPORTED_MIME_TYPES,
+    DRIVE_BACKUP_SCHEDULE_HOUR: DRIVE_BACKUP_SCHEDULE_HOUR,
+    DRIVE_BACKUP_TIMEZONE: DRIVE_BACKUP_TIMEZONE,
     runBinaryDriveBackup: runBinaryDriveBackup,
     restoreDriveDocumentsToIsolatedFolder: restoreDriveDocumentsToIsolatedFolder,
+    installDriveBackupTrigger: installDriveBackupTrigger,
+    runScheduledDriveBackup: runScheduledDriveBackup,
   };
 })();
+
+function scheduledDriveBackupRunner() {
+  return DriveBackupModule.runScheduledDriveBackup();
+}
+
+function installDriveBackupTriggerRunner() {
+  return DriveBackupModule.installDriveBackupTrigger();
+}
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = DriveBackupModule;

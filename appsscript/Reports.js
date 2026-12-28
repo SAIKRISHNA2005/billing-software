@@ -22,39 +22,60 @@ var ReportsModule = (function () {
   }
 
   /**
-   * Helper to normalize date string to YYYY-MM-DD
+   * Helper to normalize any date value strictly to Asia/Kolkata 'YYYY-MM-DD'.
+   * Handles Date objects, ISO timestamps (converting UTC instant to IST),
+   * YYYY-MM-DD, and DD-MM-YYYY / DD/MM/YYYY. Rejects invalid calendar dates.
    */
+  function _isValidYmd(y, m, d) {
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    var chk = new Date(Date.UTC(y, m - 1, d));
+    return chk.getUTCFullYear() === y && chk.getUTCMonth() === m - 1 && chk.getUTCDate() === d;
+  }
+
+  function _instantToIstISO(dt) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(dt, 'Asia/Kolkata', 'yyyy-MM-dd');
+    }
+    var ist = new Date(dt.getTime() + 330 * 60 * 1000);
+    return ist.getUTCFullYear() + '-' + ('0' + (ist.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + ist.getUTCDate()).slice(-2);
+  }
+
   function formatDateISO(d) {
     if (!d) return '';
     if (d instanceof Date) {
       if (isNaN(d.getTime())) return '';
-      var year = d.getFullYear();
-      var month = ('0' + (d.getMonth() + 1)).slice(-2);
-      var day = ('0' + d.getDate()).slice(-2);
-      return year + '-' + month + '-' + day;
+      return _instantToIstISO(d);
     }
     var s = String(d).trim();
-    if (s.indexOf('T') !== -1) return s.substring(0, 10);
-    if (s.match(/^\d{4}-\d{2}-\d{2}$/)) return s;
-    var m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-    if (m) {
-      var day = ('0' + m[1]).slice(-2);
-      var month = ('0' + m[2]).slice(-2);
-      var year = m[3];
-      return year + '-' + month + '-' + day;
+    if (!s) return '';
+
+    var ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (ymd) {
+      var y1 = parseInt(ymd[1], 10), m1 = parseInt(ymd[2], 10), d1 = parseInt(ymd[3], 10);
+      return _isValidYmd(y1, m1, d1) ? y1 + '-' + ('0' + m1).slice(-2) + '-' + ('0' + d1).slice(-2) : '';
     }
+
+    var dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmy) {
+      var d2 = parseInt(dmy[1], 10), m2 = parseInt(dmy[2], 10), y2 = parseInt(dmy[3], 10);
+      return _isValidYmd(y2, m2, d2) ? y2 + '-' + ('0' + m2).slice(-2) + '-' + ('0' + d2).slice(-2) : '';
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) {
+      var norm = s.indexOf('T') !== -1 ? s : s.replace(' ', 'T');
+      var hasZone = /Z$|[+-]\d{2}:?\d{2}$/i.test(norm);
+      var dt = new Date(hasZone ? norm : norm + '+05:30');
+      if (!isNaN(dt.getTime())) return _instantToIstISO(dt);
+      return '';
+    }
+
     try {
       var dateObj = new Date(s);
-      if (!isNaN(dateObj.getTime())) {
-        var year = dateObj.getFullYear();
-        var month = ('0' + (dateObj.getMonth() + 1)).slice(-2);
-        var day = ('0' + dateObj.getDate()).slice(-2);
-        return year + '-' + month + '-' + day;
-      }
+      if (!isNaN(dateObj.getTime())) return _instantToIstISO(dateObj);
     } catch (e) {
       console.warn('[ReportsModule] Date parse fallback for "' + s + '":', e && e.message ? e.message : e);
     }
-    return s.length >= 10 ? s.substring(0, 10) : s;
+    return '';
   }
 
   function formatDateDisplay(d) {
@@ -68,12 +89,66 @@ var ReportsModule = (function () {
   }
 
   /**
-   * Daily Report — Calculates key metrics & detail tables for a single date or all active records
+   * Daily Report — Calculates key metrics & detail tables for a single IST date,
+   * an inclusive IST date range (fromDate/toDate), or all active records (all=true).
    */
   function getDailyReport(params) {
     params = params || {};
-    var targetDate = formatDateISO(params.date || new Date());
     var isViewAll = String(params.all).toLowerCase() === 'true' || params.view === 'all';
+    var hasRange = Boolean((params.fromDate && String(params.fromDate).trim()) || (params.toDate && String(params.toDate).trim()));
+
+    var fromKey = '';
+    var toKey = '';
+    var targetDate = '';
+
+    if (hasRange && !isViewAll) {
+      if (params.fromDate && String(params.fromDate).trim() !== '') {
+        fromKey = formatDateISO(params.fromDate);
+        if (!fromKey) {
+          var fErr = new Error('VALIDATION_ERROR: Invalid fromDate "' + params.fromDate + '". Expected YYYY-MM-DD or DD-MM-YYYY.');
+          fErr.code = 'VALIDATION_ERROR';
+          throw fErr;
+        }
+      }
+      if (params.toDate && String(params.toDate).trim() !== '') {
+        toKey = formatDateISO(params.toDate);
+        if (!toKey) {
+          var tErr = new Error('VALIDATION_ERROR: Invalid toDate "' + params.toDate + '". Expected YYYY-MM-DD or DD-MM-YYYY.');
+          tErr.code = 'VALIDATION_ERROR';
+          throw tErr;
+        }
+      }
+      if (fromKey && toKey && fromKey > toKey) {
+        var rErr = new Error('VALIDATION_ERROR: fromDate cannot be after toDate.');
+        rErr.code = 'VALIDATION_ERROR';
+        throw rErr;
+      }
+      targetDate = fromKey || toKey;
+    } else if (!isViewAll && params.date !== undefined && params.date !== null && String(params.date).trim() !== '') {
+      targetDate = formatDateISO(params.date);
+      if (!targetDate) {
+        var dErr = new Error('VALIDATION_ERROR: Invalid date "' + params.date + '". Expected YYYY-MM-DD or DD-MM-YYYY.');
+        dErr.code = 'VALIDATION_ERROR';
+        throw dErr;
+      }
+      fromKey = targetDate;
+      toKey = targetDate;
+    } else {
+      targetDate = formatDateISO(new Date());
+      if (!isViewAll) {
+        fromKey = targetDate;
+        toKey = targetDate;
+      }
+    }
+
+    function _inWindow(dateVal) {
+      if (isViewAll) return true;
+      var k = formatDateISO(dateVal);
+      if (!k) return false;
+      if (fromKey && k < fromKey) return false;
+      if (toKey && k > toKey) return false;
+      return true;
+    }
 
     var enquiries = SheetRepoModule.getAllRows(ENQUIRIES_SHEET).filter(function (e) { return !e.deletedAt; });
     var bills = SheetRepoModule.getAllRows(BILLS_SHEET).filter(function (b) { return !b.deletedAt; });
@@ -88,32 +163,28 @@ var ReportsModule = (function () {
     var clientMap = {};
     clients.forEach(function (c) { clientMap[c.id] = c.name; });
 
-    // 1. Enquiries created or booked on targetDate
+    // 1. Enquiries created or booked within the requested IST date/range
     var todayEnquiries = enquiries.filter(function (e) {
-      var cDate = formatDateISO(e.createdAt);
-      var bDate = formatDateISO(e.bookingDate);
-      var dDate = formatDateISO(e.date);
-      return cDate === targetDate || bDate === targetDate || dDate === targetDate;
+      if (isViewAll) return true;
+      return _inWindow(e.createdAt) || _inWindow(e.bookingDate) || _inWindow(e.date);
     });
 
-    // 2. Completed jobs today
+    // 2. Completed jobs within window
     var todayCompleted = enquiries.filter(function (e) {
       var stage = (e.stage || '').toUpperCase();
       var isCompletedStage = (stage === 'COMPLETED' || stage === 'BILLING' || stage === 'PROCESSED');
-      var compDate = formatDateISO(e.completedAt || e.updatedAt);
-      return isCompletedStage && (compDate === targetDate || isViewAll);
+      return isCompletedStage && _inWindow(e.completedAt || e.updatedAt);
     });
 
     // 3. Pending jobs (active before COMPLETED)
-    var todayPending = enquiries.filter(function (e) {
+    var todayPending = todayEnquiries.filter(function (e) {
       var stage = (e.stage || '').toUpperCase();
       return stage !== 'COMPLETED' && stage !== 'BILLING' && stage !== 'PROCESSED';
     });
 
-    // 4. Bills processed today
+    // 4. Bills processed within window
     var todayBills = bills.filter(function (b) {
-      var procDate = formatDateISO(b.processedAt || b.billingDate);
-      return b.status === 'PROCESSED' && (procDate === targetDate || isViewAll);
+      return b.status === 'PROCESSED' && _inWindow(b.processedAt || b.billingDate);
     });
 
     var _toPaise = function (v) {
@@ -135,17 +206,17 @@ var ReportsModule = (function () {
     });
     var totalBillingToday = _toRupees(totalBillingTodayPaise);
 
-    // 5. Total Expenses today (loading + general)
+    // 5. Total Expenses within window (loading + general)
     var todayLoadingExpTotalPaise = 0;
     loadingExps.forEach(function (x) {
-      if (formatDateISO(x.expenseDate || x.createdAt) === targetDate || isViewAll) {
+      if (_inWindow(x.expenseDate || x.createdAt)) {
         todayLoadingExpTotalPaise += _toPaise(x.amount);
       }
     });
 
     var todayGeneralExpTotalPaise = 0;
     generalExps.forEach(function (x) {
-      if (formatDateISO(x.expenseDate || x.createdAt) === targetDate || isViewAll) {
+      if (_inWindow(x.expenseDate || x.createdAt)) {
         todayGeneralExpTotalPaise += _toPaise(x.amount);
       }
     });
@@ -166,9 +237,8 @@ var ReportsModule = (function () {
     var billMap = {};
     bills.forEach(function (b) { billMap[b.id] = b.billNumber; });
 
-    // If specific target date has 0 direct entries and view was not explicitly restricted,
-    // display all active and recent enquiries so the daily operational console is always fully populated.
-    var displayEnquiries = (isViewAll || todayEnquiries.length === 0) ? enquiries : todayEnquiries;
+    // Do NOT silently fall back to ALL enquiries/bills when an explicit date or range returns 0 records.
+    var displayEnquiries = isViewAll ? enquiries : todayEnquiries;
 
     var enquiriesDetail = displayEnquiries.map(function (e) {
       var mov = movMap[e.id] || {};
@@ -187,8 +257,8 @@ var ReportsModule = (function () {
         sealNumber: e.sealNumber || '',
         vehicleNumber: vehicleMap[e.vehicleId] || e.vehicleNo || e.vehicleNumber || '',
         driverNumber: driverMap[e.driverId] || e.driverPhone || e.driverInfo || '',
-        diesel: parseFloat(e.dieselAmount) || 0,
-        advance: parseFloat(e.advanceAmount) || 0,
+        diesel: _toRupees(_toPaise(e.dieselAmount)),
+        advance: _toRupees(_toPaise(e.advanceAmount)),
         companyIn: mov.companyInTime || '',
         companyOut: mov.companyOutTime || '',
         printIn: mov.printInTime || '',
@@ -202,7 +272,7 @@ var ReportsModule = (function () {
         vehicleNo: vehicleMap[e.vehicleId] || e.vehicleNo || e.vehicleNumber || '',
         containerNo: conObj.containerNumber || e.containerNo || e.containerNumber || '',
         stage: e.stage || 'ENQUIRY_CREATED',
-        freightAmount: parseFloat(e.freightAmount) || 0
+        freightAmount: _toRupees(_toPaise(e.freightAmount))
       };
     });
 
@@ -210,11 +280,12 @@ var ReportsModule = (function () {
       return {
         id: b.id,
         billNumber: b.billNumber || '',
+        status: b.status || 'DRAFT',
         companyName: companyMap[b.companyId] || b.companyId || '',
         clientName: clientMap[b.clientId] || b.clientId || '',
-        totalAmount: parseFloat(b.totalAmount) || 0,
-        paidAmount: parseFloat(b.paidAmount) || 0,
-        pendingAmount: parseFloat(b.pendingAmount) || 0,
+        totalAmount: _toRupees(_toPaise(b.totalAmount)),
+        paidAmount: _toRupees(_toPaise(b.paidAmount)),
+        pendingAmount: _toRupees(_toPaise(b.pendingAmount)),
         paymentStatus: b.paymentStatus || 'UNPAID',
         billingDate: formatDateDisplay(b.billingDate) || ''
       };
@@ -222,15 +293,18 @@ var ReportsModule = (function () {
 
     return {
       date: targetDate,
+      fromDate: isViewAll ? null : (fromKey || null),
+      toDate: isViewAll ? null : (toKey || null),
+      timezone: 'Asia/Kolkata',
       displayDate: formatDateDisplay(targetDate),
-      isShowingAll: (isViewAll || todayEnquiries.length === 0),
-      totalEnquiries: isViewAll ? enquiries.length : (todayEnquiries.length > 0 ? todayEnquiries.length : enquiries.length),
+      isShowingAll: isViewAll,
+      totalEnquiries: displayEnquiries.length,
       completedJobs: todayCompleted.length,
       pendingJobs: todayPending.length,
-      billsGenerated: isViewAll ? bills.length : (todayBills.length > 0 ? todayBills.length : bills.length),
+      billsGenerated: isViewAll ? bills.length : todayBills.length,
       totalBilling: isViewAll
         ? _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0))
-        : (totalBillingToday > 0 ? totalBillingToday : _toRupees(bills.reduce(function (sum, b) { return sum + _toPaise(b.totalAmount); }, 0))),
+        : totalBillingToday,
       totalExpenses: totalExpensesToday,
       loadingExpensesTotal: todayLoadingExpTotal,
       generalExpensesTotal: todayGeneralExpTotal,

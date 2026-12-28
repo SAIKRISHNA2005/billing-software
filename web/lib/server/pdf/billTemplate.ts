@@ -793,6 +793,16 @@ export function generateBillHtml(data: BillData): string {
       <div class="words-row">
         Total Rupees in words : <span style="font-weight: normal; margin-left: 6px;">${data.totalInWords || 'Zero Rupees Only'}</span>
       </div>
+      ${((data.totals?.taxAmount || 0) > 0 || (data.totals?.paidAmount || 0) > 0) ? `
+      <div style="display: flex; justify-content: flex-end; gap: 18px; padding: 3px 10px; font-size: 10.5px; border-bottom: 1px solid #000; background: #fafafa;">
+        ${(data.totals?.taxAmount || 0) > 0 ? `<span><strong>Tax:</strong> ${formatTotal(data.totals.taxAmount)}</span>` : ''}
+        ${(data.totals?.paidAmount || 0) > 0 ? `<span><strong>Paid:</strong> ${formatTotal(data.totals.paidAmount)}</span>` : ''}
+        ${((data.totals?.paidAmount || 0) > 0 || (data.totals?.outstandingAmount || 0) > 0) ? `<span><strong>Balance Due:</strong> ${formatTotal(data.totals.outstandingAmount ?? Math.max(0, (data.totals.grandTotal || 0) - (data.totals.paidAmount || 0)))}</span>` : ''}
+      </div>` : ''}
+      ${data.snapshotWarning ? `
+      <div style="padding: 2px 10px; font-size: 9px; color: #555; font-style: italic; border-bottom: 1px solid #ddd;">
+        Note: ${data.snapshotWarning}
+      </div>` : ''}
 
       <!-- 5. BOTTOM SECTION: GST/BANK DETAILS & SEAL/SIGNATURE -->
       <div class="bottom-section">

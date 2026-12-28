@@ -8,19 +8,94 @@ const VendorModule = {
   PAYMENT_MODES: ['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'Other'],
 
   /**
-   * Helper: Parse 'DD-MM-YYYY' into Date object for range comparison
+   * Helper: Normalize any supported date input into an Asia/Kolkata 'YYYY-MM-DD' calendar key.
+   * Accepts 'YYYY-MM-DD', 'DD-MM-YYYY', 'DD/MM/YYYY', Date objects, or ISO timestamps.
+   * Strictly rejects invalid calendar dates (e.g. 31-02-2026) and returns '' when invalid.
+   */
+  _toIstDateKey(value) {
+    if (value === null || value === undefined || value === '') return '';
+    if (value instanceof Date) {
+      if (isNaN(value.getTime())) return '';
+      if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+        return Utilities.formatDate(value, 'Asia/Kolkata', 'yyyy-MM-dd');
+      }
+      const istMs = value.getTime() + 330 * 60 * 1000;
+      const d = new Date(istMs);
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    const raw = String(value).trim();
+    if (!raw) return '';
+
+    const isValidYmd = (y, m, d) => {
+      if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+      if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+      const chk = new Date(Date.UTC(y, m - 1, d));
+      return chk.getUTCFullYear() === y && chk.getUTCMonth() === m - 1 && chk.getUTCDate() === d;
+    };
+
+    const ymdMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (ymdMatch) {
+      const y = parseInt(ymdMatch[1], 10);
+      const m = parseInt(ymdMatch[2], 10);
+      const d = parseInt(ymdMatch[3], 10);
+      return isValidYmd(y, m, d) ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+    }
+
+    const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      const y = parseInt(dmyMatch[3], 10);
+      return isValidYmd(y, m, d) ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+    }
+
+    // ISO timestamp with time/zone -> convert instant to Asia/Kolkata calendar date
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw)) {
+      const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+      const hasZone = /Z$|[+-]\d{2}:?\d{2}$/i.test(normalized);
+      const instant = new Date(hasZone ? normalized : `${normalized}+05:30`);
+      if (isNaN(instant.getTime())) return '';
+      if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+        return Utilities.formatDate(instant, 'Asia/Kolkata', 'yyyy-MM-dd');
+      }
+      const istMs = instant.getTime() + 330 * 60 * 1000;
+      const d = new Date(istMs);
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    }
+
+    return '';
+  },
+
+  /**
+   * Helper: Parse 'DD-MM-YYYY', 'YYYY-MM-DD', or ISO timestamp into an IST-anchored Date object
    */
   _parseDate(dateStr) {
-    if (!dateStr) return null;
-    const parts = String(dateStr).split('-');
-    if (parts.length === 3) {
-      const day = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1;
-      const year = parseInt(parts[2], 10);
-      return new Date(year, month, day);
+    const key = this._toIstDateKey(dateStr);
+    if (!key) return null;
+    const parts = key.split('-');
+    return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+  },
+
+  /**
+   * Helper: Convert numeric rupees amount safely into integer paise
+   */
+  _toPaise(val) {
+    if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function') {
+      return FinanceUtils.parseOptionalStoredToPaise(val, { allowNegative: false });
     }
-    const d = new Date(dateStr);
-    return isNaN(d.getTime()) ? null : d;
+    const n = Number(val);
+    if (!isFinite(n) || n < 0) return 0;
+    return Math.round(n * 100);
+  },
+
+  _paiseToRupees(paise) {
+    if (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function') {
+      return FinanceUtils.paiseToRupeesNumber(paise);
+    }
+    return Math.round(paise) / 100;
   },
 
   /**
@@ -613,60 +688,69 @@ const VendorModule = {
       vehicleMap[v.id] = v;
     });
 
-    // Filter enquiries by criteria
+    // Validate optional date filters strictly (Asia/Kolkata calendar keys)
+    let fromKey = '';
+    let toKey = '';
+    if (filters.fromDate !== undefined && filters.fromDate !== null && String(filters.fromDate).trim() !== '') {
+      fromKey = this._toIstDateKey(filters.fromDate);
+      if (!fromKey) {
+        const err = new Error('VALIDATION_ERROR: Invalid fromDate "' + filters.fromDate + '". Expected DD-MM-YYYY or YYYY-MM-DD.');
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+      }
+    }
+    if (filters.toDate !== undefined && filters.toDate !== null && String(filters.toDate).trim() !== '') {
+      toKey = this._toIstDateKey(filters.toDate);
+      if (!toKey) {
+        const err = new Error('VALIDATION_ERROR: Invalid toDate "' + filters.toDate + '". Expected DD-MM-YYYY or YYYY-MM-DD.');
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+      }
+    }
+    if (fromKey && toKey && fromKey > toKey) {
+      const err = new Error('VALIDATION_ERROR: fromDate cannot be after toDate.');
+      err.code = 'VALIDATION_ERROR';
+      throw err;
+    }
+
+    const hasDateFilter = Boolean(fromKey || toKey);
+
+    // Filter enquiries by criteria (strictly active rows only, inclusive IST date boundaries)
     const filteredEnquiries = allEnquiries.filter((e) => {
+      if (!e || e.deletedAt) return false;
       if (filters.vendorId && e.vendorId !== filters.vendorId) return false;
       if (filters.companyId && e.companyId !== filters.companyId) return false;
       if (filters.clientId && e.clientId !== filters.clientId) return false;
       if (filters.loadingType && e.loadingType !== filters.loadingType) return false;
 
-      if (filters.fromDate || filters.toDate) {
-        const enqDate = this._parseDate(e.date);
-        if (enqDate) {
-          if (filters.fromDate) {
-            const fDate = this._parseDate(filters.fromDate);
-            if (fDate && enqDate < fDate) return false;
-          }
-          if (filters.toDate) {
-            const tDate = this._parseDate(filters.toDate);
-            if (tDate) {
-              tDate.setHours(23, 59, 59, 999);
-              if (enqDate > tDate) return false;
-            }
-          }
-        }
+      if (hasDateFilter) {
+        const enqKey = this._toIstDateKey(e.date || e.bookingDate || e.createdAt);
+        if (!enqKey) return false;
+        if (fromKey && enqKey < fromKey) return false;
+        if (toKey && enqKey > toKey) return false;
       }
 
       return true;
     });
 
-    // Filter payments by date if provided
+    // Filter payments by date if provided (strictly active rows only, inclusive IST date boundaries)
     const filteredPayments = allPayments.filter((p) => {
+      if (!p || p.deletedAt) return false;
       if (filters.vendorId && p.vendorId !== filters.vendorId) return false;
 
-      if (filters.fromDate || filters.toDate) {
-        const payDate = this._parseDate(p.paymentDate);
-        if (payDate) {
-          if (filters.fromDate) {
-            const fDate = this._parseDate(filters.fromDate);
-            if (fDate && payDate < fDate) return false;
-          }
-          if (filters.toDate) {
-            const tDate = this._parseDate(filters.toDate);
-            if (tDate) {
-              tDate.setHours(23, 59, 59, 999);
-              if (payDate > tDate) return false;
-            }
-          }
-        }
+      if (hasDateFilter) {
+        const payKey = this._toIstDateKey(p.paymentDate || p.createdAt);
+        if (!payKey) return false;
+        if (fromKey && payKey < fromKey) return false;
+        if (toKey && payKey > toKey) return false;
       }
 
       return true;
     });
 
-    // Map enquiries and payments by vendor
+    // Map enquiries and payments by vendor (exact integer paise)
     const enquiriesByVendor = {};
-    const paymentsByVendor = {};
+    const paymentsByVendorPaise = {};
     const vehiclesByVendor = {};
 
     filteredEnquiries.forEach((e) => {
@@ -682,21 +766,12 @@ const VendorModule = {
 
     filteredPayments.forEach((p) => {
       const vId = p.vendorId || 'NO_VENDOR';
-      if (!paymentsByVendor[vId]) paymentsByVendor[vId] = 0;
-      const amtPaise = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.parseOptionalStoredToPaise === 'function')
-        ? FinanceUtils.parseOptionalStoredToPaise(p.amount, { allowNegative: false })
-        : Math.max(0, Math.round((Number(p.amount) || 0) * 100));
-      paymentsByVendor[vId] += amtPaise;
-    });
-    Object.keys(paymentsByVendor).forEach((vId) => {
-      paymentsByVendor[vId] = (typeof FinanceUtils !== 'undefined' && typeof FinanceUtils.paiseToRupeesNumber === 'function')
-        ? FinanceUtils.paiseToRupeesNumber(paymentsByVendor[vId])
-        : Math.round(paymentsByVendor[vId]) / 100;
+      paymentsByVendorPaise[vId] = (paymentsByVendorPaise[vId] || 0) + this._toPaise(p.amount);
     });
 
-    // Build report rows
+    // Build report rows (exact integer paise)
     const rows = [];
-    const grandTotal = {
+    const grandPaise = {
       vehicleCount: 0,
       tripCount: 0,
       advance: 0,
@@ -717,30 +792,29 @@ const VendorModule = {
 
     targetVendors.forEach((vendor) => {
       const enqs = enquiriesByVendor[vendor.id] || [];
-      const paid = paymentsByVendor[vendor.id] || 0;
+      const paidPaise = paymentsByVendorPaise[vendor.id] || 0;
       const vehiclesSet = vehiclesByVendor[vendor.id] || new Set();
 
-      let advance = 0;
-      let diesel = 0;
-      let halting = 0;
-      let extraAdvance = 0;
-      let bonus = 0;
-      let totalAmount = 0;
+      let advancePaise = 0;
+      let dieselPaise = 0;
+      let haltingPaise = 0;
+      let extraAdvancePaise = 0;
+      let bonusPaise = 0;
+      let totalAmountPaise = 0;
 
       enqs.forEach((enq) => {
         const vp = VendorFinance.computeVendorPayable(enq, []);
-        advance += vp.advance;
-        diesel += vp.diesel;
-        halting += vp.halting;
-        extraAdvance += vp.extraAdvance;
-        bonus += vp.bonus;
-        totalAmount += vp.totalPayable;
+        advancePaise += this._toPaise(vp.advance);
+        dieselPaise += this._toPaise(vp.diesel);
+        haltingPaise += this._toPaise(vp.halting);
+        extraAdvancePaise += this._toPaise(vp.extraAdvance);
+        bonusPaise += this._toPaise(vp.bonus);
+        totalAmountPaise += this._toPaise(vp.totalPayable);
       });
 
-      const pending = totalAmount - paid;
+      const pendingPaise = totalAmountPaise - paidPaise;
 
-      // Only include vendors with trips or payments unless explicitly filtered by single vendor
-      if (enqs.length > 0 || paid > 0 || filters.vendorId) {
+      if (enqs.length > 0 || paidPaise > 0 || filters.vendorId) {
         const row = {
           vendorId: vendor.id,
           vendorName: vendor.name,
@@ -748,52 +822,60 @@ const VendorModule = {
           phone: vendor.phone || '-',
           vehicleCount: vehiclesSet.size,
           tripCount: enqs.length,
-          advance: Math.round(advance * 100) / 100,
-          diesel: Math.round(diesel * 100) / 100,
-          halting: Math.round(halting * 100) / 100,
-          extraAdvance: Math.round(extraAdvance * 100) / 100,
-          bonus: Math.round(bonus * 100) / 100,
-          totalAmount: Math.round(totalAmount * 100) / 100,
-          paid: Math.round(paid * 100) / 100,
-          pending: Math.round(pending * 100) / 100,
+          advance: this._paiseToRupees(advancePaise),
+          diesel: this._paiseToRupees(dieselPaise),
+          halting: this._paiseToRupees(haltingPaise),
+          extraAdvance: this._paiseToRupees(extraAdvancePaise),
+          bonus: this._paiseToRupees(bonusPaise),
+          totalAmount: this._paiseToRupees(totalAmountPaise),
+          paid: this._paiseToRupees(paidPaise),
+          pending: this._paiseToRupees(pendingPaise),
         };
 
         rows.push(row);
 
-        grandTotal.vehicleCount += row.vehicleCount;
-        grandTotal.tripCount += row.tripCount;
-        grandTotal.advance += row.advance;
-        grandTotal.diesel += row.diesel;
-        grandTotal.halting += row.halting;
-        grandTotal.extraAdvance += row.extraAdvance;
-        grandTotal.bonus += row.bonus;
-        grandTotal.totalAmount += row.totalAmount;
-        grandTotal.paid += row.paid;
-        grandTotal.pending += row.pending;
-        if (row.pending > 0) {
-          grandTotal.grossPending += row.pending;
-        } else if (row.pending < 0) {
-          grandTotal.overpaidCredit += row.pending;
+        grandPaise.vehicleCount += row.vehicleCount;
+        grandPaise.tripCount += row.tripCount;
+        grandPaise.advance += advancePaise;
+        grandPaise.diesel += dieselPaise;
+        grandPaise.halting += haltingPaise;
+        grandPaise.extraAdvance += extraAdvancePaise;
+        grandPaise.bonus += bonusPaise;
+        grandPaise.totalAmount += totalAmountPaise;
+        grandPaise.paid += paidPaise;
+        grandPaise.pending += pendingPaise;
+        if (pendingPaise > 0) {
+          grandPaise.grossPending += pendingPaise;
+        } else if (pendingPaise < 0) {
+          grandPaise.overpaidCredit += pendingPaise;
         }
       }
     });
 
-    // Round grand totals
-    grandTotal.advance = Math.round(grandTotal.advance * 100) / 100;
-    grandTotal.diesel = Math.round(grandTotal.diesel * 100) / 100;
-    grandTotal.halting = Math.round(grandTotal.halting * 100) / 100;
-    grandTotal.extraAdvance = Math.round(grandTotal.extraAdvance * 100) / 100;
-    grandTotal.bonus = Math.round(grandTotal.bonus * 100) / 100;
-    grandTotal.totalAmount = Math.round(grandTotal.totalAmount * 100) / 100;
-    grandTotal.paid = Math.round(grandTotal.paid * 100) / 100;
-    grandTotal.pending = Math.round(grandTotal.pending * 100) / 100;
-    grandTotal.grossPending = Math.round(grandTotal.grossPending * 100) / 100;
-    grandTotal.overpaidCredit = Math.round(grandTotal.overpaidCredit * 100) / 100;
+    const grandTotal = {
+      vehicleCount: grandPaise.vehicleCount,
+      tripCount: grandPaise.tripCount,
+      advance: this._paiseToRupees(grandPaise.advance),
+      diesel: this._paiseToRupees(grandPaise.diesel),
+      halting: this._paiseToRupees(grandPaise.halting),
+      extraAdvance: this._paiseToRupees(grandPaise.extraAdvance),
+      bonus: this._paiseToRupees(grandPaise.bonus),
+      totalAmount: this._paiseToRupees(grandPaise.totalAmount),
+      paid: this._paiseToRupees(grandPaise.paid),
+      pending: this._paiseToRupees(grandPaise.pending),
+      grossPending: this._paiseToRupees(grandPaise.grossPending),
+      overpaidCredit: this._paiseToRupees(grandPaise.overpaidCredit),
+    };
 
     return {
       rows,
       grandTotal,
       vendorCount: rows.length,
+      dateFilter: {
+        fromDate: fromKey || null,
+        toDate: toKey || null,
+        timezone: 'Asia/Kolkata',
+      },
     };
   },
 };

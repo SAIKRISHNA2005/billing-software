@@ -209,4 +209,99 @@ describe('DriveBackupModule (Binary Google Drive Backup & Isolated Restore)', ()
       )
     ).toThrow(/DRIVE_RESTORE_UNSAFE_TARGET/);
   });
+
+  it('backs up all 9 supported MIME types including zero-byte, larger file, duplicate names, and empty dirs', () => {
+    const { deps, srcRoot, bkpParent } = makeFakeEnv();
+    const emptySub = srcRoot.createFolder('EmptySub');
+    expect(emptySub.getName()).toBe('EmptySub');
+    const types: Array<[string, string, string]> = [
+      ['doc.pdf', 'application/pdf', '%PDF-1.4 sample'],
+      ['img.png', 'image/png', 'PNGDATA'],
+      ['img.jpg', 'image/jpeg', 'JPGDATA'],
+      ['img.webp', 'image/webp', 'WEBPDATA'],
+      ['img.gif', 'image/gif', 'GIF89a'],
+      ['note.txt', 'text/plain', 'hello world'],
+      ['data.csv', 'text/csv', 'a,b\n1,2'],
+      ['sheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'XLSXBIN'],
+      ['word.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'DOCXBIN'],
+      ['zero.txt', 'text/plain', ''],
+      ['large.pdf', 'application/pdf', 'L'.repeat(65536)],
+    ];
+    for (const [name, mime, content] of types) {
+      srcRoot.createFile(name, content, mime);
+    }
+    const manifest = DriveBackupModule.runBinaryDriveBackup(
+      { sourceRootId: srcRoot.id, targetParentId: bkpParent.id, runningScriptId: '1UUBQRlwODsmvadCu5aEPBtkh_pwHFZlbNOELl-XGdCJDzU2Af8cIEGKM' },
+      deps
+    );
+    expect(manifest.status).toBe('VERIFIED');
+    expect(manifest.failedCount).toBe(0);
+    expect(manifest.fileCount).toBeGreaterThanOrEqual(types.length);
+    for (const [name] of types) {
+      const hit = manifest.files.find((f: any) => f.originalName === name);
+      expect(hit).toBeTruthy();
+      expect(hit.verified).toBe(true);
+      expect(hit.sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it('skips unsupported MIME types cleanly and flags hash mismatch / SOURCE_MODIFIED_DURING_BACKUP', () => {
+    const { deps, srcRoot, bkpParent } = makeFakeEnv();
+    srcRoot.createFile('archive.zip', 'PK..', 'application/zip');
+    const modFile = srcRoot.createFile('changing.pdf', '%PDF-changing', 'application/pdf');
+    let calls = 0;
+    modFile.getLastUpdated = () => {
+      calls += 1;
+      return new Date(calls === 1 ? '2026-12-28T01:00:00Z' : '2026-12-28T01:05:00Z');
+    };
+    const manifest = DriveBackupModule.runBinaryDriveBackup(
+      { sourceRootId: srcRoot.id, targetParentId: bkpParent.id, runningScriptId: '1UUBQRlwODsmvadCu5aEPBtkh_pwHFZlbNOELl-XGdCJDzU2Af8cIEGKM' },
+      deps
+    );
+    expect(manifest.skippedCount).toBe(2); // fixture unsupported file + archive.zip
+    expect(manifest.failedCount).toBe(1);
+    expect(manifest.failures[0].error).toBe('SOURCE_MODIFIED_DURING_BACKUP');
+    expect(manifest.status).toBe('PARTIAL');
+  });
+
+  it('installs and deduplicates daily Drive backup trigger at 03:00 IST using existing script.scriptapp scope', () => {
+    const triggers: Array<{ fn: string; deleted?: boolean }> = [
+      { fn: 'scheduledDriveBackupRunner' },
+      { fn: 'scheduledDriveBackupRunner' },
+      { fn: 'scheduledBackupRunner' },
+    ];
+    const fakeScriptApp = {
+      getProjectTriggers: () =>
+        triggers
+          .filter((t) => !t.deleted)
+          .map((t) => ({ ref: t, getHandlerFunction: () => t.fn })),
+      deleteTrigger: (trig: any) => {
+        trig.ref.deleted = true;
+      },
+      newTrigger: (fn: string) => {
+        const builder: any = {
+          timeBased: () => builder,
+          everyDays: () => builder,
+          atHour: () => builder,
+          inTimezone: () => builder,
+          create: () => {
+            triggers.push({ fn });
+          },
+        };
+        return builder;
+      },
+    };
+    const res1 = DriveBackupModule.installDriveBackupTrigger({ scriptApp: fakeScriptApp });
+    expect(res1.removedDuplicates).toBe(1);
+    expect(res1.triggerCount).toBe(1);
+    expect(res1.atHour).toBe(3);
+    expect(res1.timezone).toBe('Asia/Kolkata');
+
+    // Second call is idempotent (no duplicate created, existing Sheets trigger untouched)
+    const res2 = DriveBackupModule.installDriveBackupTrigger({ scriptApp: fakeScriptApp });
+    expect(res2.alreadyExisted).toBe(true);
+    expect(res2.created).toBe(false);
+    expect(triggers.filter((t) => !t.deleted && t.fn === 'scheduledBackupRunner').length).toBe(1);
+    expect(triggers.filter((t) => !t.deleted && t.fn === 'scheduledDriveBackupRunner').length).toBe(1);
+  });
 });

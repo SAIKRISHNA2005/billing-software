@@ -81,8 +81,23 @@ export interface BillData {
     haltingTotal: number;
     advanceTotal: number;
     rateTotal?: number;
+    subtotal?: number;
+    taxAmount?: number;
+    paidAmount?: number;
+    pendingAmount?: number;
+    outstandingAmount?: number;
     grandTotal: number;
   };
+
+  /**
+   * Authoritative source used for invoice financial figures.
+   * - PERSISTED_BILL_ITEMS: processed bill using persisted bill_items snapshot
+   * - PERSISTED_BILL_HEADER_FALLBACK: historical processed bill lacking bill_items, using persisted bill header totals
+   * - DRAFT_DERIVED_FROM_ENQUIRY: mutable draft / unbilled preview derived from enquiry fields
+   */
+  snapshotSource?: 'PERSISTED_BILL_ITEMS' | 'PERSISTED_BILL_HEADER_FALLBACK' | 'DRAFT_DERIVED_FROM_ENQUIRY';
+  snapshotWarning?: string;
+  paymentStatus?: string;
 
   // Number to words
   totalInWords: string;

@@ -23,7 +23,10 @@ export async function GET(req: NextRequest) {
     };
 
     const result = await callAppsScript('vendor.report', params, sessionToken);
-    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
+    const status = !result.success && /VALIDATION_ERROR/i.test(result.message || '')
+      ? 400
+      : getHttpStatusForApiResponse(result);
+    return NextResponse.json(result, { status });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to retrieve vendor report';
     return NextResponse.json({ success: false, data: null, message }, { status: 500 });

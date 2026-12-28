@@ -73,6 +73,11 @@ export async function GET(
         amountInWords: billData.totalInWords,
         clientName: billData.client.name,
         totalAmount: billData.totals.grandTotal,
+        taxAmount: billData.totals.taxAmount ?? 0,
+        paidAmount: billData.totals.paidAmount ?? 0,
+        outstandingAmount: billData.totals.outstandingAmount ?? 0,
+        snapshotSource: billData.snapshotSource,
+        snapshotWarning: billData.snapshotWarning,
       },
       message: pdfBase64 ? 'Bill PDF generated successfully' : 'Bill HTML rendered successfully (Client Print mode)',
     });

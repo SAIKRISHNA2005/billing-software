@@ -104,6 +104,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
   const cleanIdentifier = billIdentifier.trim();
   let bill: any = null;
+  let isUnbilledEnquirySynthetic = false;
 
   // 1. Fetch bill via Apps Script or local fallback
   try {
@@ -161,19 +162,20 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
             // If enquiry is still unbilled or draft, construct a bill representation from the enquiry
             if (!bill) {
-              const freightAmt = Number(foundEnquiry.freightAmount) || 0;
-              const haltingAmt = Number(foundEnquiry.haltingAmount) || 0;
-              const otherAmt = Number(foundEnquiry.otherCharges) || 0;
-              const advAmt = Number(foundEnquiry.advanceAmount) || 0;
-              const subtotal = freightAmt + haltingAmt + otherAmt;
-              const grandTotal = Math.max(0, subtotal - advAmt);
+              isUnbilledEnquirySynthetic = true;
+              const freightPaise = Math.round((Number(foundEnquiry.freightAmount) || 0) * 100);
+              const haltingPaise = Math.round((Number(foundEnquiry.haltingAmount) || 0) * 100);
+              const otherPaise = Math.round((Number(foundEnquiry.otherCharges) || 0) * 100);
+              const advPaise = Math.round((Number(foundEnquiry.advanceAmount) || 0) * 100);
+              const subtotalPaise = freightPaise + haltingPaise + otherPaise;
+              const grandTotalPaise = Math.max(0, subtotalPaise - advPaise);
 
               bill = {
                 id: foundEnquiry.id,
                 billNumber: foundEnquiry.billNumber || `INV-${foundEnquiry.enquiryNumber || foundEnquiry.id}`,
                 billingDate: foundEnquiry.completedAt || foundEnquiry.createdAt || new Date().toISOString(),
                 createdAt: foundEnquiry.createdAt || new Date().toISOString(),
-                status: foundEnquiry.status || 'PROCESSED',
+                status: foundEnquiry.status || 'DRAFT',
                 companyId: foundEnquiry.companyId,
                 companyName: foundEnquiry.companyName,
                 clientId: foundEnquiry.clientId,
@@ -183,8 +185,8 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
                 enquiryIds: [foundEnquiry.id],
                 enquiries: [foundEnquiry],
                 items: [],
-                subtotal,
-                totalAmount: grandTotal,
+                subtotal: subtotalPaise / 100,
+                totalAmount: grandTotalPaise / 100,
               };
             }
           }
@@ -376,23 +378,198 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     }
   }
 
+  // Helper: exact integer paise math to eliminate floating-point drift on invoice totals
+  const toPaise = (val: unknown): number => {
+    if (val === null || val === undefined || val === '') return 0;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 0;
+    return Math.round(n * 100);
+  };
+  const fromPaise = (p: number): number => Math.round(p) / 100;
+
   // Helper to format currency inside formulas
   const formatINR = (val: number) =>
     Number(val).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  // 5. Build Dynamic Charges Table
-  const rawItems: RawBillItem[] = Array.isArray(bill.items) ? bill.items : [];
+  // Helper to build truck/container pair HTML strictly from non-financial display metadata
+  const buildPairsHtml = (pairs: { truck: string; container: string }[]) => `
+      <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
+        <tbody>
+          ${pairs.map((p) => `
+            <tr>
+              <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
+              <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `.trim();
+
+  const buildDisplayPairs = (): { truck: string; container: string }[] => {
+    if (containersTable.length > 0) {
+      return containersTable.map((ct) => ({
+        truck: ct.vehicleNumber || '-',
+        container: ct.containerNumber || '-',
+      }));
+    }
+    const maxLen = Math.max(truckNumbers.length, containerNumbers.length);
+    if (maxLen > 0) {
+      const out: { truck: string; container: string }[] = [];
+      for (let i = 0; i < maxLen; i++) {
+        out.push({
+          truck: truckNumbers[i] || truckNumbers[0] || '-',
+          container: containerNumbers[i] || containerNumbers[0] || '-',
+        });
+      }
+      return out;
+    }
+    return [{ truck: '-', container: '-' }];
+  };
+
+  // 5. Build Charges Table — Processed bills MUST use persisted snapshot (never mutable enquiry amounts!)
+  const rawItems: RawBillItem[] = Array.isArray(bill.items)
+    ? bill.items.filter((it: any) => it && typeof it === 'object' && Number.isFinite(Number(it.amount)))
+    : [];
+  const isProcessedBill = String(bill.status || '').toUpperCase() === 'PROCESSED' && !isUnbilledEnquirySynthetic;
   const charges: BillChargeItem[] = [];
 
-  let freightTotal = 0;
-  let otherChargesTotal = 0;
-  let haltingTotal = 0;
-  let advanceTotal = 0;
-  let grandTotal = 0;
+  let freightPaiseTotal = 0;
+  let otherChargesPaiseTotal = 0;
+  let haltingPaiseTotal = 0;
+  let advancePaiseTotal = 0;
+  let grandTotalPaise = 0;
+  let snapshotSource: BillData['snapshotSource'] = 'DRAFT_DERIVED_FROM_ENQUIRY';
+  let snapshotWarning: string | undefined;
 
   let currentSNo = 1;
 
-  if (linkedEnquiries.length > 0) {
+  if (isProcessedBill && rawItems.length > 0) {
+    // Authoritative persisted bill_items snapshot — linkedEnquiries ONLY contributes non-financial display pairs
+    snapshotSource = 'PERSISTED_BILL_ITEMS';
+    const displayPairs = buildDisplayPairs();
+    const itemDescHtml = buildPairsHtml(displayPairs);
+    const itemPlainDesc = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
+
+    rawItems.forEach((it) => {
+      const rawAmtPaise = toPaise(it.amount);
+      const desc = String(it.description || 'Freight Charges').trim();
+      const descLower = desc.toLowerCase();
+      const isFreight = descLower.includes('freight') || descLower.includes('transport');
+      const isHalting = descLower.includes('halting');
+      const isAdv = descLower.includes('advance') || rawAmtPaise < 0;
+      const isStandardOther = descLower.startsWith('other charges') || descLower.startsWith('other ');
+      const isCustom = !isFreight && !isHalting && !isAdv && !isStandardOther;
+
+      if (isAdv) {
+        const advAbsPaise = Math.abs(rawAmtPaise);
+        advancePaiseTotal += advAbsPaise;
+        grandTotalPaise -= advAbsPaise;
+        charges.push({
+          sNo: currentSNo++,
+          description: desc || itemPlainDesc,
+          descriptionHtml: itemDescHtml,
+          freightCharges: null,
+          otherCharges: null,
+          haltingCharges: null,
+          advance: fromPaise(advAbsPaise),
+          rate: null,
+          amount: -fromPaise(advAbsPaise),
+        });
+      } else if (isHalting) {
+        haltingPaiseTotal += rawAmtPaise;
+        grandTotalPaise += rawAmtPaise;
+        charges.push({
+          sNo: currentSNo++,
+          description: desc || itemPlainDesc,
+          descriptionHtml: itemDescHtml,
+          freightCharges: null,
+          otherCharges: null,
+          haltingCharges: fromPaise(rawAmtPaise),
+          advance: null,
+          rate: null,
+          amount: fromPaise(rawAmtPaise),
+        });
+      } else if (isCustom) {
+        const cleanName = desc.replace(/\s*-\s*enquiry\s*#.*$/i, '').replace(/\s*-\s*enq.*$/i, '').trim() || desc;
+        otherChargesPaiseTotal += 0;
+        grandTotalPaise += rawAmtPaise;
+        charges.push({
+          sNo: currentSNo++,
+          description: desc || itemPlainDesc,
+          descriptionHtml: itemDescHtml,
+          freightCharges: null,
+          otherCharges: null,
+          haltingCharges: null,
+          advance: null,
+          customCharges: rawAmtPaise > 0 ? [{ name: cleanName, amount: fromPaise(rawAmtPaise) }] : undefined,
+          rate: null,
+          amount: fromPaise(rawAmtPaise),
+        });
+      } else if (isStandardOther) {
+        otherChargesPaiseTotal += rawAmtPaise;
+        grandTotalPaise += rawAmtPaise;
+        charges.push({
+          sNo: currentSNo++,
+          description: desc || itemPlainDesc,
+          descriptionHtml: itemDescHtml,
+          freightCharges: null,
+          otherCharges: fromPaise(rawAmtPaise),
+          haltingCharges: null,
+          advance: null,
+          rate: null,
+          amount: fromPaise(rawAmtPaise),
+        });
+      } else {
+        freightPaiseTotal += rawAmtPaise;
+        grandTotalPaise += rawAmtPaise;
+        charges.push({
+          sNo: currentSNo++,
+          description: desc || itemPlainDesc,
+          descriptionHtml: itemDescHtml,
+          freightCharges: fromPaise(rawAmtPaise),
+          otherCharges: null,
+          haltingCharges: null,
+          advance: null,
+          rate: null,
+          amount: fromPaise(rawAmtPaise),
+        });
+      }
+    });
+  } else if (isProcessedBill && rawItems.length === 0) {
+    // Historical processed bill lacking persisted bill_items — use persisted bill header ONLY (never mutable enquiry amounts!)
+    snapshotSource = 'PERSISTED_BILL_HEADER_FALLBACK';
+    snapshotWarning = 'Summary line rendered from persisted invoice header record (line-item snapshot unavailable).';
+
+    const displayPairs = buildDisplayPairs();
+    const descriptionHtml = buildPairsHtml(displayPairs);
+    const plainDescription = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
+    const totalCount = (truckCount20 + truckCount40) || 1;
+    const taxPaise = Math.max(0, toPaise(bill.taxAmount));
+    const persistedTotalPaise = Math.max(0, toPaise(bill.totalAmount));
+    const persistedSubtotalPaise = bill.subtotal !== undefined && bill.subtotal !== null && bill.subtotal !== '' && Number.isFinite(Number(bill.subtotal))
+      ? Math.max(0, toPaise(bill.subtotal))
+      : Math.max(0, persistedTotalPaise - taxPaise);
+    const basePaise = persistedSubtotalPaise > 0 ? persistedSubtotalPaise : Math.max(0, persistedTotalPaise - taxPaise);
+    const unitRatePaise = totalCount > 0 ? Math.round(basePaise / totalCount) : basePaise;
+
+    charges.push({
+      sNo: currentSNo++,
+      description: plainDescription,
+      descriptionHtml,
+      freightFormula: basePaise > 0 ? `${totalCount} X ${formatINR(fromPaise(unitRatePaise))}` : undefined,
+      freightCharges: basePaise > 0 ? fromPaise(basePaise) : null,
+      otherCharges: null,
+      haltingCharges: null,
+      advance: null,
+      rate: null,
+      amount: fromPaise(basePaise),
+    });
+
+    freightPaiseTotal = basePaise;
+    grandTotalPaise = persistedTotalPaise > 0 ? persistedTotalPaise : basePaise + taxPaise;
+  } else if (linkedEnquiries.length > 0) {
+    // Draft or unbilled synthetic enquiry: compute from enquiry fields using integer paise
+    snapshotSource = 'DRAFT_DERIVED_FROM_ENQUIRY';
     linkedEnquiries.forEach((e) => {
       // 1. Vehicle number
       let vNum = e.vehicleNo || e.vehicleNumber || '';
@@ -427,69 +604,43 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         else sizeDesc = '40 FT';
       }
 
-      // 4. Product / Service title
-      const prodType = (e.loadingType || loadType || 'Export').toUpperCase();
-      const productTitle = (e as any).product || (e as any).cargo || `${prodType} CONTAINER TRANSPORTATION (${sizeDesc})`;
+      const freightPaise = Math.max(0, toPaise(e.freightAmount));
+      const unitRatePaise = count > 0 && freightPaise > 0 ? Math.round(freightPaise / count) : freightPaise;
 
-      const countLabel = `${count} Container${count > 1 ? 's' : ''}${sizeDesc ? ` (${sizeDesc})` : ''}`;
-
-      // 5. Freight formula: count X actual rate per count
-      const freightAmt = Number(e.freightAmount) || 0;
-      const unitRate = count > 0 && freightAmt > 0 ? Math.round(freightAmt / count) : freightAmt;
-
-      // Map truck number and container number pairs
       const pairs: { truck: string; container: string }[] = [];
       const rawContainers = extractContainersFromEnquiry(e);
       if (rawContainers.length > 0) {
         rawContainers.forEach((rc) => {
-          const t = rc.vehicleNumber || vNum || '-';
-          const c = rc.containerNumber || cNum || '-';
-          pairs.push({ truck: t, container: c });
+          pairs.push({ truck: rc.vehicleNumber || vNum || '-', container: rc.containerNumber || cNum || '-' });
         });
       } else {
         pairs.push({ truck: vNum || '-', container: cNum || '-' });
       }
 
-      const descriptionHtml = `
-        <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-          <tbody>
-            ${pairs.map((p) => `
-              <tr>
-                <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
-                <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `.trim();
-
+      const descriptionHtml = buildPairsHtml(pairs);
       const plainDescription = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
+      const freightFormula = freightPaise > 0 ? `${count} X ${formatINR(fromPaise(unitRatePaise))}` : '-';
 
-      const freightFormula = freightAmt > 0 ? `${count} X ${formatINR(unitRate)}` : '-';
-
-      // Halting Formula
-      const haltingAmt = Number(e.haltingAmount) || 0;
+      const haltingPaise = Math.max(0, toPaise(e.haltingAmount));
       const haltingDays = Number(e.haltingDays) || 0;
       let haltingFormula: string | undefined = undefined;
-      if (haltingAmt > 0) {
+      if (haltingPaise > 0) {
         if (haltingDays > 0) {
-          const perDay = Math.round(haltingAmt / haltingDays);
-          haltingFormula = `${haltingDays} Day${haltingDays > 1 ? 's' : ''} X ${formatINR(perDay)}`;
+          haltingFormula = `${haltingDays} Day${haltingDays > 1 ? 's' : ''} X ${formatINR(fromPaise(Math.round(haltingPaise / haltingDays)))}`;
         } else {
-          haltingFormula = formatINR(haltingAmt);
+          haltingFormula = formatINR(fromPaise(haltingPaise));
         }
       }
 
-      const otherAmt = Number(e.otherCharges) || 0;
-      const advAmt = (Number(e.advanceAmount) || 0) + (Number((e as any).extraAdvance) || 0);
+      const otherPaise = Math.max(0, toPaise(e.otherCharges));
+      const advPaise = Math.max(0, toPaise(e.advanceAmount)) + Math.max(0, toPaise((e as any).extraAdvance));
 
-      // Map dynamic custom charges (e.g. Toll, Weighment, Escort)
       let rowCustomCharges: { name: string; amount: number }[] = [];
       const rawCustom = (e as any).customCharges;
       if (Array.isArray(rawCustom)) {
         rowCustomCharges = rawCustom.map((cc) => ({
           name: String(cc.name || cc.chargeName || 'Custom Charge').trim(),
-          amount: Number(cc.amount || cc.chargeAmount) || 0,
+          amount: fromPaise(Math.max(0, toPaise(cc.amount || cc.chargeAmount))),
         }));
       } else if (typeof rawCustom === 'string' && rawCustom.trim()) {
         try {
@@ -497,246 +648,174 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
           if (Array.isArray(parsed)) {
             rowCustomCharges = parsed.map((cc) => ({
               name: String(cc.name || cc.chargeName || 'Custom Charge').trim(),
-              amount: Number(cc.amount || cc.chargeAmount) || 0,
+              amount: fromPaise(Math.max(0, toPaise(cc.amount || cc.chargeAmount))),
             }));
           }
         } catch (err) { console.warn('[billDataMapper] Optional bill item metadata parse skipped (L503):', err); }
       }
 
-      // Also extract custom charges from bill's rawItems for this enquiry
       rawItems.forEach((it) => {
         const itEnqId = it.enquiryId || (it as any).enquiryNumber;
         const matchesEnq = !itEnqId || itEnqId === e.id || itEnqId === e.enquiryNumber;
-        if (matchesEnq && it.description && (Number(it.amount) || 0) > 0) {
+        if (matchesEnq && it.description && toPaise(it.amount) > 0) {
           const desc = it.description.trim();
           const descLower = desc.toLowerCase();
           const isFreight = descLower.includes('transportation charges') || descLower.includes('freight charges');
           const isHalting = descLower.includes('halting charges');
           const isAdv = descLower.includes('advance');
           const isStandardOther = descLower.startsWith('other charges');
-
           if (!isFreight && !isHalting && !isAdv && !isStandardOther) {
             const cleanName = desc.replace(/\s*-\s*enquiry\s*#.*$/i, '').replace(/\s*-\s*enq.*$/i, '').trim();
             if (cleanName) {
-              const amt = Number(it.amount) || 0;
-              const existingIdx = rowCustomCharges.findIndex(
-                (cc) => cc.name.trim().toLowerCase() === cleanName.toLowerCase()
-              );
-              if (existingIdx === -1) {
-                rowCustomCharges.push({ name: cleanName, amount: amt });
-              } else if (rowCustomCharges[existingIdx].amount === 0) {
-                rowCustomCharges[existingIdx].amount = amt;
-              }
+              const amt = fromPaise(toPaise(it.amount));
+              const existingIdx = rowCustomCharges.findIndex((cc) => cc.name.trim().toLowerCase() === cleanName.toLowerCase());
+              if (existingIdx === -1) rowCustomCharges.push({ name: cleanName, amount: amt });
+              else if (rowCustomCharges[existingIdx].amount === 0) rowCustomCharges[existingIdx].amount = amt;
             }
           }
         }
       });
 
-      // Filter only positive custom charges with valid names
-      rowCustomCharges = rowCustomCharges.filter(
-        (cc) => cc.name && cc.name.trim() && (Number(cc.amount) || 0) > 0
-      );
-
-      let rowCustomTotal = 0;
-      rowCustomCharges.forEach((cc) => {
-        rowCustomTotal += Number(cc.amount) || 0;
-      });
-
-      // Calculate row gross and deduct advance
-      const rowGross = freightAmt + otherAmt + haltingAmt + rowCustomTotal;
-      const rowNet = Math.max(0, rowGross - advAmt);
+      rowCustomCharges = rowCustomCharges.filter((cc) => cc.name && cc.name.trim() && cc.amount > 0);
+      const rowCustomTotalPaise = rowCustomCharges.reduce((s, cc) => s + toPaise(cc.amount), 0);
+      const rowNetPaise = Math.max(0, freightPaise + otherPaise + haltingPaise + rowCustomTotalPaise - advPaise);
 
       charges.push({
         sNo: currentSNo++,
         description: plainDescription,
         descriptionHtml,
-        freightFormula: freightAmt > 0 ? freightFormula : undefined,
-        freightCharges: freightAmt > 0 ? freightAmt : null,
-        otherCharges: otherAmt > 0 ? otherAmt : null,
+        freightFormula: freightPaise > 0 ? freightFormula : undefined,
+        freightCharges: freightPaise > 0 ? fromPaise(freightPaise) : null,
+        otherCharges: otherPaise > 0 ? fromPaise(otherPaise) : null,
         haltingFormula,
-        haltingCharges: haltingAmt > 0 ? haltingAmt : null,
-        advance: advAmt > 0 ? advAmt : null,
+        haltingCharges: haltingPaise > 0 ? fromPaise(haltingPaise) : null,
+        advance: advPaise > 0 ? fromPaise(advPaise) : null,
         customCharges: rowCustomCharges.length > 0 ? rowCustomCharges : undefined,
         rate: null,
-        amount: rowNet,
+        amount: fromPaise(rowNetPaise),
       });
 
-      freightTotal += freightAmt;
-      otherChargesTotal += otherAmt;
-      haltingTotal += haltingAmt;
-      advanceTotal += advAmt;
-      grandTotal += rowNet;
+      freightPaiseTotal += freightPaise;
+      otherChargesPaiseTotal += otherPaise;
+      haltingPaiseTotal += haltingPaise;
+      advancePaiseTotal += advPaise;
+      grandTotalPaise += rowNetPaise;
     });
 
-    // Check for any standalone bill items that weren't tied to an enquiry
     const linkedEnqIds = new Set(linkedEnquiries.map((e) => e.id));
     const standaloneItems = rawItems.filter((it) => it.enquiryId && !linkedEnqIds.has(it.enquiryId));
     if (standaloneItems.length > 0) {
-      const standalonePairs: { truck: string; container: string }[] = [];
-      const sLen = Math.max(truckNumbers.length, containerNumbers.length);
-      if (sLen > 0) {
-        for (let i = 0; i < sLen; i++) {
-          standalonePairs.push({
-            truck: truckNumbers[i] || truckNumbers[0] || '-',
-            container: containerNumbers[i] || containerNumbers[0] || '-',
-          });
-        }
-      } else {
-        standalonePairs.push({ truck: '-', container: '-' });
-      }
-
-      const standaloneDescHtml = `
-        <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-          <tbody>
-            ${standalonePairs.map((p) => `
-              <tr>
-                <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
-                <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `.trim();
-
-      const standalonePlainDesc = standalonePairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
-
+      const displayPairs = buildDisplayPairs();
+      const standaloneDescHtml = buildPairsHtml(displayPairs);
+      const standalonePlainDesc = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
       standaloneItems.forEach((it) => {
-        const amt = Number(it.amount) || 0;
-        if (amt > 0) {
+        const amtPaise = toPaise(it.amount);
+        if (amtPaise > 0) {
           charges.push({
             sNo: currentSNo++,
             description: standalonePlainDesc,
             descriptionHtml: standaloneDescHtml,
             freightCharges: null,
-            otherCharges: amt,
+            otherCharges: fromPaise(amtPaise),
             haltingCharges: null,
             advance: null,
             rate: null,
-            amount: amt,
+            amount: fromPaise(amtPaise),
           });
-          otherChargesTotal += amt;
-          grandTotal += amt;
+          otherChargesPaiseTotal += amtPaise;
+          grandTotalPaise += amtPaise;
         }
       });
     }
   } else if (rawItems.length > 0) {
-    // Non-enquiry items (e.g. manual items or test fixtures)
-    const pairs: { truck: string; container: string }[] = [];
-    const maxLen = Math.max(truckNumbers.length, containerNumbers.length);
-    if (maxLen > 0) {
-      for (let i = 0; i < maxLen; i++) {
-        pairs.push({
-          truck: truckNumbers[i] || truckNumbers[0] || '-',
-          container: containerNumbers[i] || containerNumbers[0] || '-',
-        });
-      }
-    } else {
-      pairs.push({ truck: '-', container: '-' });
-    }
-
-    const itemDescHtml = `
-      <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-        <tbody>
-          ${pairs.map((p) => `
-            <tr>
-              <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
-              <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `.trim();
-
-    const itemPlainDesc = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
+    snapshotSource = 'PERSISTED_BILL_ITEMS';
+    const displayPairs = buildDisplayPairs();
+    const itemDescHtml = buildPairsHtml(displayPairs);
+    const itemPlainDesc = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
     rawItems.forEach((it) => {
-      const amt = Number(it.amount) || 0;
+      const amtPaise = toPaise(it.amount);
       const desc = it.description || 'Freight Charges';
       const descLower = desc.toLowerCase();
       const isFreight = descLower.includes('freight') || descLower.includes('transport');
       const isHalting = descLower.includes('halting');
-      const isAdv = descLower.includes('advance');
+      const isAdv = descLower.includes('advance') || amtPaise < 0;
       const isCustom = !isFreight && !isHalting && !isAdv && !descLower.startsWith('other charges') && !descLower.startsWith('other');
-      const itemCustom = isCustom ? [{ name: desc, amount: amt }] : undefined;
+      const itemCustom = isCustom && amtPaise > 0 ? [{ name: desc, amount: fromPaise(amtPaise) }] : undefined;
       const isOther = (descLower.includes('other') || descLower.includes('additional')) && !isCustom;
 
-      const itemFreight = (isFreight || (!isOther && !isHalting && !isAdv && !isCustom)) ? amt : null;
-      const itemOther = isOther ? amt : null;
-      const itemHalting = isHalting ? amt : null;
-      const itemAdv = isAdv ? Math.abs(amt) : null;
+      const itemFreightPaise = (isFreight || (!isOther && !isHalting && !isAdv && !isCustom)) ? amtPaise : 0;
+      const itemOtherPaise = isOther ? amtPaise : 0;
+      const itemHaltingPaise = isHalting ? amtPaise : 0;
+      const itemAdvPaise = isAdv ? Math.abs(amtPaise) : 0;
 
       charges.push({
         sNo: currentSNo++,
         description: itemPlainDesc,
         descriptionHtml: itemDescHtml,
-        freightCharges: itemFreight,
-        otherCharges: itemOther,
-        haltingCharges: itemHalting,
-        advance: itemAdv,
+        freightCharges: itemFreightPaise > 0 ? fromPaise(itemFreightPaise) : null,
+        otherCharges: itemOtherPaise > 0 ? fromPaise(itemOtherPaise) : null,
+        haltingCharges: itemHaltingPaise > 0 ? fromPaise(itemHaltingPaise) : null,
+        advance: itemAdvPaise > 0 ? fromPaise(itemAdvPaise) : null,
         customCharges: itemCustom,
         rate: null,
-        amount: amt,
+        amount: isAdv ? -fromPaise(itemAdvPaise) : fromPaise(amtPaise),
       });
 
-      if (itemFreight) freightTotal += itemFreight;
-      if (itemOther) otherChargesTotal += itemOther;
-      if (itemHalting) haltingTotal += itemHalting;
-      if (itemAdv) advanceTotal += itemAdv;
-      grandTotal += amt;
+      freightPaiseTotal += itemFreightPaise;
+      otherChargesPaiseTotal += itemOtherPaise;
+      haltingPaiseTotal += itemHaltingPaise;
+      advancePaiseTotal += itemAdvPaise;
+      grandTotalPaise += isAdv ? -itemAdvPaise : amtPaise;
     });
   } else {
-    // Fallback single consignment row
+    snapshotSource = 'PERSISTED_BILL_HEADER_FALLBACK';
     const totalCount = (truckCount20 + truckCount40) || 1;
-    const freightAmt = Number(bill.subtotal || bill.totalAmount) || 0;
-    const unitRate = totalCount > 0 ? Math.round(freightAmt / totalCount) : freightAmt;
-    const pairs: { truck: string; container: string }[] = [];
-    const maxLen = Math.max(truckNumbers.length, containerNumbers.length);
-    if (maxLen > 0) {
-      for (let i = 0; i < maxLen; i++) {
-        pairs.push({
-          truck: truckNumbers[i] || truckNumbers[0] || '-',
-          container: containerNumbers[i] || containerNumbers[0] || '-',
-        });
-      }
-    } else {
-      pairs.push({ truck: '-', container: '-' });
-    }
-
-    const descriptionHtml = `
-      <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0;">
-        <tbody>
-          ${pairs.map((p) => `
-            <tr>
-              <td style="border: none; text-align: left; padding: 2px 14px 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.truck}</td>
-              <td style="border: none; text-align: left; padding: 2px 0; font-size: 11px; font-weight: 600; color: #111; white-space: nowrap;">${p.container}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `.trim();
-
-    const plainDescription = pairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
+    const freightPaise = Math.max(0, toPaise(bill.subtotal || bill.totalAmount));
+    const unitRatePaise = totalCount > 0 ? Math.round(freightPaise / totalCount) : freightPaise;
+    const displayPairs = buildDisplayPairs();
+    const descriptionHtml = buildPairsHtml(displayPairs);
+    const plainDescription = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
     charges.push({
       sNo: currentSNo++,
       description: plainDescription,
       descriptionHtml,
-      freightFormula: freightAmt > 0 ? `${totalCount} X ${formatINR(unitRate)}` : undefined,
-      freightCharges: freightAmt > 0 ? freightAmt : null,
+      freightFormula: freightPaise > 0 ? `${totalCount} X ${formatINR(fromPaise(unitRatePaise))}` : undefined,
+      freightCharges: freightPaise > 0 ? fromPaise(freightPaise) : null,
       otherCharges: null,
       haltingCharges: null,
       advance: null,
       rate: null,
-      amount: freightAmt,
+      amount: fromPaise(freightPaise),
     });
 
-    freightTotal = freightAmt;
-    grandTotal = freightAmt;
+    freightPaiseTotal = freightPaise;
+    grandTotalPaise = freightPaise;
   }
 
-  // 5. Grand total: ensure advance deduction is respected
-  const netGrandTotal = Math.max(0, grandTotal);
-  const finalGrandTotal = netGrandTotal > 0 ? netGrandTotal : (Number(bill.totalAmount) || 0);
+  // 5b. Authoritative Totals (exact integer paise)
+  const taxPaise = Math.max(0, toPaise(bill.taxAmount));
+  const persistedTotalPaise = bill.totalAmount !== undefined && bill.totalAmount !== null && bill.totalAmount !== '' && Number.isFinite(Number(bill.totalAmount))
+    ? Math.max(0, toPaise(bill.totalAmount))
+    : null;
+  const computedNetPaise = Math.max(0, grandTotalPaise);
+  const finalGrandTotalPaise = isProcessedBill && persistedTotalPaise !== null
+    ? persistedTotalPaise
+    : (computedNetPaise > 0 ? computedNetPaise + (snapshotSource === 'PERSISTED_BILL_ITEMS' ? taxPaise : 0) : (persistedTotalPaise ?? 0));
+  const persistedSubtotalPaise = bill.subtotal !== undefined && bill.subtotal !== null && bill.subtotal !== '' && Number.isFinite(Number(bill.subtotal))
+    ? Math.max(0, toPaise(bill.subtotal))
+    : Math.max(0, finalGrandTotalPaise - taxPaise);
+  const paidPaise = Math.max(0, toPaise(bill.paidAmount));
+  const outstandingPaise = bill.outstandingAmount !== undefined && bill.outstandingAmount !== null && bill.outstandingAmount !== '' && Number.isFinite(Number(bill.outstandingAmount))
+    ? Math.max(0, toPaise(bill.outstandingAmount))
+    : Math.max(0, finalGrandTotalPaise - paidPaise);
+
+  const freightTotal = fromPaise(freightPaiseTotal);
+  const otherChargesTotal = fromPaise(otherChargesPaiseTotal);
+  const haltingTotal = fromPaise(haltingPaiseTotal);
+  const advanceTotal = fromPaise(advancePaiseTotal);
+  const finalGrandTotal = fromPaise(finalGrandTotalPaise);
 
   // 6. Number to words
   const totalInWords = numberToWordsINR(finalGrandTotal);
@@ -810,8 +889,17 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
       otherChargesTotal,
       haltingTotal,
       advanceTotal,
+      subtotal: fromPaise(persistedSubtotalPaise),
+      taxAmount: fromPaise(taxPaise),
+      paidAmount: fromPaise(paidPaise),
+      pendingAmount: fromPaise(outstandingPaise),
+      outstandingAmount: fromPaise(outstandingPaise),
       grandTotal: finalGrandTotal,
     },
+
+    snapshotSource,
+    snapshotWarning,
+    paymentStatus: bill.paymentStatus,
 
     totalInWords,
 

@@ -12,9 +12,14 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const date = searchParams.get('date') || '';
     const all = searchParams.get('all') || '';
+    const fromDate = searchParams.get('fromDate') || '';
+    const toDate = searchParams.get('toDate') || '';
 
-    const result = await callAppsScript('reports.daily', { date, all }, sessionToken);
-    return NextResponse.json(result, { status: getHttpStatusForApiResponse(result) });
+    const result = await callAppsScript('reports.daily', { date, all, fromDate, toDate }, sessionToken);
+    const status = !result.success && /VALIDATION_ERROR/i.test(result.message || '')
+      ? 400
+      : getHttpStatusForApiResponse(result);
+    return NextResponse.json(result, { status });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, message: error.message || 'Failed to fetch daily report' },
