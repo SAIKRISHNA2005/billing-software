@@ -146,8 +146,8 @@ var BackupModule = (function() {
         }
       }
       var rawEmailP = String(props.getProperty('BACKUP_NOTIFICATION_EMAIL') || '').trim();
-      if (!rawEmailP || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmailP)) {
-        var emErr = new Error('BACKUP_CONFIG_INVALID: Production requires a valid BACKUP_NOTIFICATION_EMAIL Script Property.');
+      if (rawEmailP && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmailP)) {
+        var emErr = new Error('BACKUP_CONFIG_INVALID: Production BACKUP_NOTIFICATION_EMAIL must be empty or a valid email address.');
         emErr.code = 'BACKUP_CONFIG_INVALID';
         throw emErr;
       }
@@ -388,8 +388,14 @@ var BackupModule = (function() {
   function sendFailureNotification(subject, details, deps) {
     var guard = assertBackupAuthorized(null, deps);
     var env = _getEnv(deps);
-    var recipient = guard.notificationEmail || BACKUP_OWNER_EMAIL;
+    var recipient = guard.notificationEmail || '';
     var body = typeof details === 'string' ? details : JSON.stringify(details, null, 2);
+    // Least-privilege OAuth: optional email notification is skipped cleanly when unconfigured
+    // or when script.send_mail scope is intentionally omitted. Audit log + backup_runs always record failures.
+    if (!recipient) {
+      Logger.log('[BackupModule] Failure notification skipped (optional email disabled): ' + subject + ' | ' + body);
+      return { sent: false, skipped: true, reason: 'OPTIONAL_EMAIL_DISABLED', recipient: '' };
+    }
     if (!env.mailApp || !env.mailApp.sendEmail) {
       return { sent: false, recipient: recipient, error: 'MailApp unavailable' };
     }

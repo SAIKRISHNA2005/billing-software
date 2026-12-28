@@ -636,6 +636,23 @@ const ACTION_HANDLERS = {
       error: res.error || null,
     };
   },
+
+  // Binary Google Drive Document Backup & Isolated Restore (Admin only)
+  'driveBackup.run': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    var opts = payload || {};
+    opts.runningScriptId = ScriptApp.getScriptId();
+    return DriveBackupModule.runBinaryDriveBackup(opts);
+  },
+  'driveBackup.restoreIsolated': function(payload, sessionToken) {
+    SessionModule.requireRole(sessionToken, 'admin');
+    var p = payload || {};
+    return DriveBackupModule.restoreDriveDocumentsToIsolatedFolder(
+      p.manifest,
+      p.isolatedTargetFolderId,
+      p.opts || {}
+    );
+  },
 };
 
 

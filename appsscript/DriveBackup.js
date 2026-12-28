@@ -211,10 +211,12 @@ var DriveBackupModule = (function () {
           var copiedBlob = copiedFile.getBlob();
           var copiedSha = _computeSha256(copiedBlob, env);
           var copiedSize = copiedFile.getSize ? Number(copiedFile.getSize() || 0) : 0;
+          var afterUpdatedAt = f.getLastUpdated ? f.getLastUpdated().toISOString() : updatedAt;
 
+          var sourceChanged = Boolean(updatedAt && afterUpdatedAt && updatedAt !== afterUpdatedAt);
           var hashMatched = Boolean(origSha && copiedSha && origSha === copiedSha);
           var sizeMatched = copiedSize === sizeBytes;
-          if (!hashMatched || !sizeMatched) {
+          if (!hashMatched || !sizeMatched || sourceChanged) {
             failures.push({
               originalFileId: origId,
               backupFileId: copiedFile.getId ? String(copiedFile.getId()) : '',
@@ -225,7 +227,11 @@ var DriveBackupModule = (function () {
               actualSha256: copiedSha,
               expectedBytes: sizeBytes,
               actualBytes: copiedSize,
-              error: !hashMatched ? 'SHA256_MISMATCH' : 'SIZE_MISMATCH',
+              error: sourceChanged
+                ? 'SOURCE_MODIFIED_DURING_BACKUP'
+                : !hashMatched
+                  ? 'SHA256_MISMATCH'
+                  : 'SIZE_MISMATCH',
             });
             continue;
           }
