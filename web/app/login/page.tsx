@@ -6,6 +6,7 @@ import { Card, Form, Input, Button, Typography, Alert, Space } from 'antd';
 import { MailOutlined, LockOutlined, CarOutlined, EnvironmentOutlined, CheckCircleOutlined, CompassOutlined } from '@ant-design/icons';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useTheme } from '@/components/providers/ThemeContext';
+import { getSafeRedirectPath } from '@/lib/server/requestSecurity';
 
 const { Title, Text } = Typography;
 
@@ -107,11 +108,17 @@ export default function LoginPage() {
     };
   }, [acquireLocation]);
 
+  const getPostLoginTarget = useCallback(() => {
+    if (typeof window === 'undefined') return '/dashboard';
+    const rawNext = new URLSearchParams(window.location.search).get('next');
+    return getSafeRedirectPath(rawNext, '/dashboard');
+  }, []);
+
   useEffect(() => {
     if (isAuthenticated && user) {
-      router.replace('/dashboard');
+      router.replace(getPostLoginTarget());
     }
-  }, [isAuthenticated, user, router]);
+  }, [isAuthenticated, user, router, getPostLoginTarget]);
 
   const handleSubmit = async (values: LoginFormValues) => {
     setLoading(true);
@@ -125,7 +132,7 @@ export default function LoginPage() {
         longitude: loc?.longitude,
         accuracy: loc?.accuracy,
       });
-      router.replace('/dashboard');
+      router.replace(getPostLoginTarget());
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'response' in err) {
         const axErr = err as { response?: { data?: { message?: string } } };

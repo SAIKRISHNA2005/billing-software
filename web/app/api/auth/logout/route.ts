@@ -11,7 +11,7 @@ export async function POST() {
     try {
       // Invalidate session on Google Apps Script backend
       await callAppsScript('auth.logout', {}, token);
-    } catch (e) {
+    } catch {
       // Continue clearing cookie even if backend fails
     }
   }
@@ -22,8 +22,14 @@ export async function POST() {
     message: 'Logged out successfully',
   });
 
-  // Clear session cookie
-  response.cookies.delete(SESSION_COOKIE_NAME);
+  // Explicitly clear session cookie with matching attributes
+  response.cookies.set(SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
 
   return response;
 }
