@@ -98,7 +98,7 @@ export default function AgeingAnalysisPage() {
   return (
     <div style={{ padding: '4px 0 24px' }}>
       <div style={{ marginBottom: 20 }}>
-        <Title level={2} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
+        <Title level={1} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
           <ClockCircleOutlined style={{ marginRight: 8, color: '#C58A2A' }} />
           Client Payment Ageing Analysis
         </Title>

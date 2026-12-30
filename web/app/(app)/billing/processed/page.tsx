@@ -264,7 +264,7 @@ export default function ProcessedBillsPage() {
       title: 'Bill Number',
       dataIndex: 'billNumber',
       key: 'billNumber',
-      width: 140,
+      width: 112,
       render: (num: string, record: any) => (
         <RecordDetailPopover record={record} title={`Invoice ${num || record.id}`} type="bill">
           <Link href={`/billing/processed/${record.id}`} style={{ fontWeight: 600, color: isDark ? '#60A5FA' : '#1D4ED8' }}>
@@ -285,7 +285,7 @@ export default function ProcessedBillsPage() {
       dataIndex: 'totalAmount',
       key: 'totalAmount',
       align: 'right',
-      width: 140,
+      width: 120,
       render: (amt: number) => (
         <Text strong style={{ color: isDark ? '#F1F5F9' : '#17324D' }}>
           {formatCurrencyINR(amt)}
@@ -296,74 +296,25 @@ export default function ProcessedBillsPage() {
       title: 'Billing Date',
       dataIndex: 'billingDate',
       key: 'billingDate',
-      width: 120,
+      width: 104,
       render: (d: string) => (d ? dayjs(d).format('DD-MM-YYYY') : '-'),
     },
     {
       title: 'FY',
       dataIndex: 'financialYear',
       key: 'financialYear',
-      width: 90,
+      width: 78,
       align: 'center',
       render: (fy: string) => <Tag color="default">{fy || '-'}</Tag>,
     },
     {
-      title: 'Download',
-      key: 'download',
-      width: 110,
-      align: 'center',
-      render: (_, record: any) => (
-        <ActionConfirmPopover
-          title="Download Official Bill PDF?"
-          description={`Generate and download PDF invoice for ${record.billNumber || record.id}.`}
-          okText="Yes, Download"
-          cancelText="No, Cancel"
-          onConfirm={() => handleDownloadPdf(record)}
-        >
-          <Button
-            type="primary"
-            size="small"
-            icon={<DownloadOutlined />}
-            loading={downloadingId === record.id}
-            style={{
-              backgroundColor: isDark ? '#2563EB' : '#1D4ED8',
-              borderColor: isDark ? '#2563EB' : '#1D4ED8',
-              color: '#FFFFFF',
-              fontWeight: 600,
-            }}
-          >
-            Download
-          </Button>
-        </ActionConfirmPopover>
-      ),
-    },
-    {
-      title: 'Delete',
-      key: 'delete',
-      width: 90,
-      align: 'center',
-      render: (_, record: any) => (
-        <ActionConfirmPopover
-          title="Delete Invoice Record?"
-          description={`Are you sure you want to delete invoice ${record.billNumber || record.id}? This action cannot be undone.`}
-          okText="Yes, Delete"
-          cancelText="No, Keep It"
-          onConfirm={() => handleDeleteBill(record)}
-        >
-          <Tooltip title="Delete Invoice">
-            <Button type="text" size="small" danger icon={<DeleteOutlined />} />
-          </Tooltip>
-        </ActionConfirmPopover>
-      ),
-    },
-    {
       title: 'Actions',
       key: 'actions',
-      width: 240,
+      width: 264,
       fixed: 'right' as const,
       align: 'center',
       render: (_: any, record: any) => (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap' }}>
           <Link href={`/billing/processed/${record.id}`}>
             <Button
               type="primary"
@@ -395,6 +346,46 @@ export default function ProcessedBillsPage() {
               Edit
             </Button>
           </Link>
+          <ActionConfirmPopover
+            title="Download Official Bill PDF?"
+            description={`Generate and download PDF invoice for ${record.billNumber || record.id}.`}
+            okText="Yes, Download"
+            cancelText="No, Cancel"
+            onConfirm={() => handleDownloadPdf(record)}
+          >
+            <Button
+              type="primary"
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={downloadingId === record.id}
+              aria-label={`Download PDF for invoice ${record.billNumber || record.id}`}
+              style={{
+                backgroundColor: isDark ? '#2563EB' : '#1D4ED8',
+                borderColor: isDark ? '#2563EB' : '#1D4ED8',
+                color: '#FFFFFF',
+                fontWeight: 600,
+              }}
+            >
+              PDF
+            </Button>
+          </ActionConfirmPopover>
+          <ActionConfirmPopover
+            title="Delete Invoice Record?"
+            description={`Are you sure you want to delete invoice ${record.billNumber || record.id}? This action cannot be undone.`}
+            okText="Yes, Delete"
+            cancelText="No, Keep It"
+            onConfirm={() => handleDeleteBill(record)}
+          >
+            <Tooltip title="Delete Invoice">
+              <Button
+                type="text"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`Delete invoice ${record.billNumber || record.id}`}
+              />
+            </Tooltip>
+          </ActionConfirmPopover>
         </div>
       ),
     },
@@ -405,7 +396,7 @@ export default function ProcessedBillsPage() {
       {/* Top Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <AuditOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Processed Bills Directory
           </Title>
@@ -426,6 +417,7 @@ export default function ProcessedBillsPage() {
         <Space style={{ marginBottom: 16 }} wrap>
           <Input
             placeholder="Search Bill No, Company, Client..."
+            aria-label="Search processed bills"
             prefix={<SearchOutlined />}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -454,6 +446,7 @@ export default function ProcessedBillsPage() {
           />
           <Select
             placeholder="Financial Year"
+            aria-label="Filter by financial year"
             value={financialYear || undefined}
             onChange={(val) => setFinancialYear(val || '')}
             style={{ width: 140 }}
@@ -464,6 +457,7 @@ export default function ProcessedBillsPage() {
           </Select>
           <Select
             placeholder="Filter Company"
+            aria-label="Filter by company"
             value={companyId || undefined}
             onChange={(val) => setCompanyId(val || '')}
             style={{ width: 180 }}
@@ -477,6 +471,7 @@ export default function ProcessedBillsPage() {
           </Select>
           <Select
             placeholder="Filter Client"
+            aria-label="Filter by client"
             value={clientId || undefined}
             onChange={(val) => setClientId(val || '')}
             style={{ width: 180 }}
@@ -504,7 +499,7 @@ export default function ProcessedBillsPage() {
           dataSource={items}
           rowKey="id"
           loading={loading}
-          scroll={{ x: 1300 }}
+          scroll={{ x: 960 }}
           pagination={pagination}
           onChange={(pag) => fetchBills(pag.current)}
           footer={() => (

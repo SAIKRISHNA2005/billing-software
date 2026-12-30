@@ -384,7 +384,7 @@ export default function TrashbinPage() {
               <DeleteOutlined />
             </div>
             <div>
-              <Title level={3} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#0F172A' }}>
+              <Title level={1} style={{ margin: 0, fontSize: 20, color: isDark ? '#F1F5F9' : '#0F172A' }}>
                 Trashbin &amp; Data Recovery Vault
               </Title>
               <Text type="secondary" style={{ fontSize: 13 }}>
@@ -397,6 +397,7 @@ export default function TrashbinPage() {
         <Space size="middle" wrap>
           <Input
             placeholder="Search deleted records..."
+            aria-label="Search deleted records"
             prefix={<SearchOutlined style={{ color: '#94A3B8' }} />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}

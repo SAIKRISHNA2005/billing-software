@@ -348,6 +348,7 @@ export default function GeneralExpensesPage() {
           <Button
             size="small"
             icon={<EditOutlined />}
+            aria-label={`Edit expense ${record.id}`}
             onClick={() => handleOpenDrawer(record)}
             style={{
               color: isDark ? '#93C5FD' : '#2563EB',
@@ -367,6 +368,7 @@ export default function GeneralExpensesPage() {
               size="small"
               danger
               icon={<DeleteOutlined />}
+              aria-label={`Delete expense ${record.id}`}
               style={{
                 color: isDark ? '#F87171' : '#DC2626',
                 borderColor: isDark ? '#7F1D1D' : '#FCA5A5',
@@ -391,7 +393,7 @@ export default function GeneralExpensesPage() {
         }}
       >
         <div>
-          <Title level={3} style={{ margin: 0, color: isDark ? '#F8FAFC' : '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 20, color: isDark ? '#F8FAFC' : '#17324D', letterSpacing: '-0.01em' }}>
             General Expenses
           </Title>
           <Text type="secondary" style={{ fontSize: 13, color: isDark ? '#94A3B8' : '#5F6B73' }}>
@@ -463,6 +465,7 @@ export default function GeneralExpensesPage() {
           <Col xs={24} sm={12} md={8}>
             <Input
               placeholder="Search ID, Description..."
+              aria-label="Search general expenses"
               prefix={<SearchOutlined />}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
@@ -472,6 +475,7 @@ export default function GeneralExpensesPage() {
           <Col xs={12} sm={6} md={5}>
             <Select
               placeholder="Category"
+              aria-label="Filter expenses by category"
               style={{ width: '100%' }}
               value={categoryFilter}
               onChange={setCategoryFilter}

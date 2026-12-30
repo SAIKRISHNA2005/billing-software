@@ -154,7 +154,7 @@ export default function ClientPaymentsPage() {
       key: 'act',
       render: (_: any, r: any) => (
         <Popconfirm title="Delete payment record?" onConfirm={() => handleDeletePayment(r.id)} okText="Delete" okButtonProps={{ danger: true }}>
-          <Button type="text" danger icon={<DeleteOutlined />} />
+          <Button type="text" danger icon={<DeleteOutlined />} aria-label={`Delete payment ${r.id}`} />
         </Popconfirm>
       ),
     },
@@ -164,7 +164,7 @@ export default function ClientPaymentsPage() {
     <div style={{ padding: '4px 0 24px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <DollarOutlined style={{ marginRight: 8, color: '#3F6F4A' }} />
             Client Payments Control Room
           </Title>
@@ -210,6 +210,7 @@ export default function ClientPaymentsPage() {
         <Space style={{ marginBottom: 16 }} wrap>
           <Select
             placeholder="Filter by Payment Mode"
+            aria-label="Filter payments by mode"
             allowClear
             style={{ width: 220 }}
             value={selectedMode}
