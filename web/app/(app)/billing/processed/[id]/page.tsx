@@ -190,7 +190,7 @@ export default function ProcessedBillDetailPage() {
       <div style={{ padding: 24, maxWidth: 720, margin: '0 auto' }}>
         <Card>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <Title level={4} style={{ margin: 0 }}>Bill Not Found</Title>
+            <Title level={1} style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Bill Not Found</Title>
             <Text type="secondary">
               {loadError || `Could not locate processed bill with ID "${id}".`}
             </Text>
@@ -238,7 +238,7 @@ export default function ProcessedBillDetailPage() {
           <Button icon={<ArrowLeftOutlined />} onClick={() => router.back()}>
             Back to Directory
           </Button>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <FileTextOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Invoice ({bill.billNumber})
           </Title>

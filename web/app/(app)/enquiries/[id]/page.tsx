@@ -88,7 +88,7 @@ export default function EnquiryDetailPage() {
     return (
       <div style={{ maxWidth: 1000, margin: '40px auto' }}>
         <Alert
-          message="Enquiry Not Found"
+          message={<Title level={1} style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Enquiry Not Found</Title>}
           description={`Could not locate transport enquiry with ID "${id}".`}
           type="error"
           showIcon
@@ -662,9 +662,9 @@ export default function EnquiryDetailPage() {
         <div>
           <Space align="center">
             <Link href="/enquiries">
-              <Button icon={<ArrowLeftOutlined />} shape="circle" />
+              <Button icon={<ArrowLeftOutlined />} shape="circle" aria-label="Back to enquiries" title="Back to enquiries" />
             </Link>
-            <Title level={2} style={{ margin: 0 }}>
+            <Title level={1} style={{ margin: 0, fontSize: 24 }}>
               {enquiry.id}
             </Title>
             <Tag color="blue" style={{ fontSize: 13, padding: '2px 8px' }}>

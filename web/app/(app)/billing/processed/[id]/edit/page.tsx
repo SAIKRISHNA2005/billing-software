@@ -152,7 +152,7 @@ export default function EditProcessedBillPage() {
       <div style={{ padding: 24, maxWidth: 720, margin: '0 auto' }}>
         <Card>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <Title level={4} style={{ margin: 0 }}>Bill Not Found</Title>
+            <Title level={1} style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Bill Not Found</Title>
             <Text type="secondary">
               {loadError || `Could not locate processed bill "${id}" for editing.`}
             </Text>
@@ -203,6 +203,7 @@ export default function EditProcessedBillPage() {
           type="text"
           danger
           icon={<DeleteOutlined />}
+          aria-label={`Delete bill item ${record.description || record.id}`}
           onClick={() => handleRemoveItem(record.id)}
         />
       )
@@ -216,7 +217,7 @@ export default function EditProcessedBillPage() {
           <Button icon={<ArrowLeftOutlined />} onClick={() => router.back()}>
             Back
           </Button>
-          <Title level={2} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <EditOutlined style={{ marginRight: 8, color: '#17324D' }} />
             Edit Processed Bill ({bill.billNumber})
           </Title>

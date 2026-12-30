@@ -7,7 +7,31 @@
 var _cachedSpreadsheetInstance = null;
 var _cachedSheetsMap = {};
 
+var DASHBOARD_CACHE_KEY = 'tms_dashboard_summary_v1';
+var DASHBOARD_CACHE_SHEETS = {
+  enquiries: true,
+  bills: true,
+  loading_expenses: true,
+  general_expenses: true,
+  vendors: true,
+  vendor_payments: true,
+  companies: true,
+  clients: true,
+  vehicles: true,
+  bill_payments: true,
+};
+
 var SheetRepo = {
+  invalidateDashboardCache(sheetName) {
+    if (sheetName && !DASHBOARD_CACHE_SHEETS[sheetName]) return;
+    try {
+      if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
+        CacheService.getScriptCache().remove(DASHBOARD_CACHE_KEY);
+      }
+    } catch (_e) {
+      // Non-fatal: cache TTL (45s) guarantees eventual refresh even if CacheService errors
+    }
+  },
   /**
    * Helper to get or reuse the open Spreadsheet instance
    */
@@ -371,6 +395,7 @@ var SheetRepo = {
         ManualEditSync.recordAppFingerprint(sheetName, pk, headers, fpValues, record.updatedAt || now);
       }
 
+      this.invalidateDashboardCache(sheetName);
       return record;
     });
   },
@@ -520,6 +545,7 @@ var SheetRepo = {
         ManualEditSync.logChange('MASTER', sheetName, id, 'APP_UPDATE', 'APPS_SCRIPT', hash || '', newUpdatedAt);
       }
 
+      this.invalidateDashboardCache(sheetName);
       return updatedObj;
     });
   },
@@ -542,6 +568,7 @@ var SheetRepo = {
     if (lastRow > 1 && lastCol > 0) {
       sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
     }
+    this.invalidateDashboardCache(sheetName);
   },
 
   /**
@@ -590,6 +617,7 @@ var SheetRepo = {
       if (typeof ManualEditSync !== 'undefined' && ManualEditSync.deleteAppFingerprint) {
         ManualEditSync.deleteAppFingerprint(sheetName, id);
       }
+      this.invalidateDashboardCache(sheetName);
       return true;
     });
   },

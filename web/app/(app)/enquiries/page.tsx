@@ -576,6 +576,7 @@ export default function EnquiriesListPage() {
                 <Button
                   type="text"
                   icon={<EyeOutlined style={{ color: '#365A73' }} />}
+                  aria-label={`View enquiry ${record.id}`}
                   size="small"
                 />
               </Tooltip>
@@ -585,6 +586,7 @@ export default function EnquiriesListPage() {
               <Button
                 type="text"
                 icon={<EditOutlined style={{ color: '#365A73' }} />}
+                aria-label={`Edit enquiry ${record.id}`}
                 size="small"
                 onClick={() => router.push(`/enquiries/${record.id}/edit`)}
               />
@@ -603,6 +605,7 @@ export default function EnquiriesListPage() {
                   type="text"
                   danger
                   icon={<DeleteOutlined />}
+                  aria-label={`Delete enquiry ${record.id}`}
                   size="small"
                   disabled={Boolean(isBilled)}
                 />

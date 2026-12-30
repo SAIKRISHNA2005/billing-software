@@ -12,6 +12,44 @@ var DashboardModule = (function () {
   var GENERAL_EXPENSES_SHEET = 'general_expenses';
   var VENDORS_SHEET = 'vendors';
   var VENDOR_PAYMENTS_SHEET = 'vendor_payments';
+  var SUMMARY_CACHE_KEY = 'tms_dashboard_summary_v1';
+  var SUMMARY_CACHE_TTL_SEC = 45;
+  var SUMMARY_CACHE_MAX_BYTES = 95000;
+
+  function _readSummaryCache(todayStr) {
+    try {
+      if (typeof CacheService === 'undefined' || !CacheService.getScriptCache) return null;
+      var raw = CacheService.getScriptCache().get(SUMMARY_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || parsed.computedDate !== todayStr || !parsed.summary) return null;
+      return parsed.summary;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function _writeSummaryCache(todayStr, summary) {
+    try {
+      if (typeof CacheService === 'undefined' || !CacheService.getScriptCache) return;
+      var serialized = JSON.stringify({ computedDate: todayStr, summary: summary });
+      if (serialized.length < SUMMARY_CACHE_MAX_BYTES) {
+        CacheService.getScriptCache().put(SUMMARY_CACHE_KEY, serialized, SUMMARY_CACHE_TTL_SEC);
+      }
+    } catch (_e) {
+      // Non-fatal: dashboard summary still returns live computed data
+    }
+  }
+
+  function invalidateSummaryCache() {
+    try {
+      if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
+        CacheService.getScriptCache().remove(SUMMARY_CACHE_KEY);
+      }
+    } catch (_e) {
+      // Non-fatal
+    }
+  }
 
   function formatDateISO(d) {
     if (!d) return '';
@@ -160,6 +198,28 @@ var DashboardModule = (function () {
     };
 
     var todayStr = formatDateISO(new Date());
+    var bypassCache = Boolean(payload && payload.bypassCache);
+    if (!bypassCache) {
+      var cachedSummary = _readSummaryCache(todayStr);
+      if (cachedSummary) {
+        if (payload && payload.includeMetrics) {
+          return Object.assign({}, cachedSummary, {
+            _perf: {
+              cacheHit: true,
+              sheetsRead: 0,
+              serviceCalls: 0,
+              rowsRead: 0,
+              columnsRead: 0,
+              totalColumnsInSheets: 0,
+              cellsRead: 0,
+              cellsAvoided: 0,
+              durationMs: Date.now() - startMs,
+            },
+          });
+        }
+        return cachedSummary;
+      }
+    }
 
     var enquiries = readSelectiveColumns(ENQUIRIES_SHEET, [
       'id', 'enquiryNumber', 'transactionNumber', 'transactionNo', 'companyId', 'clientId',
@@ -448,8 +508,10 @@ var DashboardModule = (function () {
         : []
     };
 
+    _writeSummaryCache(todayStr, summary);
+
     if (payload && payload.includeMetrics) {
-      summary._perf = perf;
+      summary._perf = Object.assign({ cacheHit: false }, perf);
     }
 
     return summary;
@@ -457,7 +519,8 @@ var DashboardModule = (function () {
 
   return {
     readSelectiveColumns: readSelectiveColumns,
-    getDashboardSummary: getDashboardSummary
+    getDashboardSummary: getDashboardSummary,
+    invalidateSummaryCache: invalidateSummaryCache
   };
 })();
 

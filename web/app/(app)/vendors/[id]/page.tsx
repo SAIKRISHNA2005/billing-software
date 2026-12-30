@@ -473,6 +473,7 @@ export default function VendorDetailPage() {
               type="text"
               size="small"
               icon={<EditOutlined />}
+              aria-label={`Edit vendor payment ${record.id}`}
               onClick={() => openEditPayment(record)}
             />
           </Tooltip>
@@ -485,7 +486,7 @@ export default function VendorDetailPage() {
             okButtonProps={{ danger: true }}
           >
             <Tooltip title="Delete Payment">
-              <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+              <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`Delete vendor payment ${record.id}`} />
             </Tooltip>
           </Popconfirm>
         </Space>
@@ -506,7 +507,7 @@ export default function VendorDetailPage() {
       <div style={{ padding: '40px 0', maxWidth: 720, margin: '0 auto' }}>
         <Card>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <Title level={4} style={{ margin: 0 }}>Vendor Not Found</Title>
+            <Title level={1} style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Vendor Not Found</Title>
             <Text type="secondary">
               {loadError || `Could not locate vendor with ID "${vendorId}".`}
             </Text>
@@ -537,7 +538,7 @@ export default function VendorDetailPage() {
               Vendors
             </Button>
             <div>
-              <Title level={3} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
+              <Title level={1} style={{ margin: 0, fontSize: 22, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
                 <UserOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
                 {vendor?.name || 'Vendor Details'}
               </Title>
