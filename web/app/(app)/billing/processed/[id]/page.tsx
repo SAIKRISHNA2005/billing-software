@@ -8,7 +8,9 @@ import axios from 'axios';
 import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
-import { formatCurrencyINR } from '@/lib/utils/format';
+import { formatCurrencyINR, formatDate } from '@/lib/utils/format';
+import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
+import { createIdempotencyKey } from '@/lib/utils/idempotency';
 import { useTheme } from '@/components/providers/ThemeContext';
 import { downloadBillPdf } from '@/lib/client/billDownloader';
 
@@ -36,7 +38,34 @@ export default function ProcessedBillDetailPage() {
   // Payment Modal State
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [recordingPayment, setRecordingPayment] = useState(false);
+  const [processingDraft, setProcessingDraft] = useState(false);
   const [form] = Form.useForm();
+
+  const handleProcessDraft = async () => {
+    if (processingDraft || !bill || String(bill.status || '').toUpperCase() !== 'DRAFT') return;
+    setProcessingDraft(true);
+    try {
+      const res = await axios.post(
+        `/api/billing/bills/${id}/process`,
+        {
+          billingDate: bill.billingDate,
+          remarks: bill.remarks,
+          items: bill.items,
+        },
+        { headers: { 'x-idempotency-key': createIdempotencyKey(`draft_proc_${id}`) } }
+      );
+      if (res.data && res.data.success) {
+        message.success(`Draft promoted! Assigned Bill Number: ${res.data.data?.billNumber || ''}`);
+        await fetchBillDetail();
+      } else {
+        message.error(res.data?.message || 'Failed to process draft bill');
+      }
+    } catch (err: any) {
+      message.error(err.response?.data?.message || err.message || 'Error processing draft bill');
+    } finally {
+      setProcessingDraft(false);
+    }
+  };
 
   const fetchBillDetail = async () => {
     setLoading(true);
@@ -260,6 +289,25 @@ export default function ProcessedBillDetailPage() {
           >
             Preview Bill
           </Button>
+          {String(bill.status || '').toUpperCase() === 'DRAFT' && (
+            <ActionConfirmPopover
+              title="Process & Promote Draft Bill?"
+              description={`Permanently allocate the next official Bill Number for ${formatCurrencyINR(bill.totalAmount)}? This action cannot be undone.`}
+              okText="Yes, Process Bill"
+              cancelText="No, Keep Draft"
+              onConfirm={handleProcessDraft}
+              loading={processingDraft}
+              placement="bottomRight"
+            >
+              <Button
+                type="primary"
+                loading={processingDraft}
+                style={{ backgroundColor: '#15803D', borderColor: '#15803D' }}
+              >
+                Process Draft Bill
+              </Button>
+            </ActionConfirmPopover>
+          )}
           <Button
             type="primary"
             style={{ backgroundColor: isDark ? '#16A34A' : '#3F6F4A', borderColor: isDark ? '#16A34A' : '#3F6F4A' }}
@@ -323,7 +371,7 @@ export default function ProcessedBillDetailPage() {
                 </Tag>
               </Descriptions.Item>
               <Descriptions.Item label="Billing Date">
-                {bill.billingDate ? dayjs(bill.billingDate).format('DD-MM-YYYY') : '-'}
+                {formatDate(bill.billingDate)}
               </Descriptions.Item>
               <Descriptions.Item label="Company Name">
                 <strong>{bill.companyName}</strong>

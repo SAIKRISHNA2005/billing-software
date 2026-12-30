@@ -67,14 +67,26 @@ function getAssetDataUri(filename: string): string | undefined {
  * Format date from ISO or YYYY-MM-DD to DD-MM-YYYY
  */
 function formatDateDDMMYYYY(dateStr?: string): string {
-  if (!dateStr) return new Date().toISOString().substring(0, 10).split('-').reverse().join('-');
+  if (!dateStr) {
+    const istNow = new Date(Date.now() + 330 * 60 * 1000);
+    return `${String(istNow.getUTCDate()).padStart(2, '0')}-${String(istNow.getUTCMonth() + 1).padStart(2, '0')}-${istNow.getUTCFullYear()}`;
+  }
   try {
-    const clean = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
-    const parts = clean.split('-');
-    if (parts.length === 3 && parts[0].length === 4) {
-      return `${parts[2]}-${parts[1]}-${parts[0]}`;
+    const trimmed = String(dateStr).trim();
+    if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, d] = trimmed.split('-');
+      return `${d}-${m}-${y}`;
     }
-    return dateStr;
+    if (trimmed.includes('T')) {
+      const dt = new Date(trimmed);
+      if (!isNaN(dt.getTime())) {
+        // Convert UTC instant to Asia/Kolkata (+05:30) business date (DEF-3)
+        const ist = new Date(dt.getTime() + 330 * 60 * 1000);
+        return `${String(ist.getUTCDate()).padStart(2, '0')}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${ist.getUTCFullYear()}`;
+      }
+    }
+    return trimmed;
   } catch {
     return dateStr;
   }
@@ -293,19 +305,28 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     }
   } catch (err) { console.warn('[billDataMapper] Master enrichment lookup skipped (L292):', err); }
 
-  // 4c. Resolve Route & Container Sizes
-  let loadType = 'Export';
-  let containerFrom = 'ZIRCON';
-  let containerTo = 'GODREJ AMBATTUR';
+  // 4c. Resolve Route, Load Types (set-based across combined enquiries) & Container Sizes
+  // Never fabricate route defaults when source enquiries lack route fields (DEF-4, DEF-9).
+  const loadTypesSet = new Set<string>();
+  const routesSet = new Set<string>();
+  let containerFrom = '';
+  let containerTo = '';
   let truckCount20 = 0;
   let truckCount40 = 0;
   const truckNumbersSet = new Set<string>();
   const containerNumbersSet = new Set<string>();
 
   linkedEnquiries.forEach((e) => {
-    if (e.loadingType) loadType = e.loadingType;
-    if (e.containerFrom) containerFrom = e.containerFrom;
-    if (e.containerTo) containerTo = e.containerTo;
+    if (e.loadingType && String(e.loadingType).trim()) {
+      loadTypesSet.add(String(e.loadingType).trim());
+    }
+    const ef = e.containerFrom ? String(e.containerFrom).trim() : '';
+    const et = e.containerTo ? String(e.containerTo).trim() : '';
+    if (ef && !containerFrom) containerFrom = ef;
+    if (et && !containerTo) containerTo = et;
+    if (ef && et) routesSet.add(`${ef} TO ${et}`);
+    else if (ef) routesSet.add(ef);
+    else if (et) routesSet.add(et);
 
     // Vehicle numbers
     const vNo = e.vehicleNo || e.vehicleNumber || (e.vehicleId ? vehicleMap.get(e.vehicleId) : undefined);
@@ -883,10 +904,11 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     company: resolvedCompany,
 
-    loadType,
+    loadType: Array.from(loadTypesSet).join(', '),
+    loadTypes: Array.from(loadTypesSet),
     containerFrom,
     containerTo,
-    routeText: `${containerFrom} TO ${containerTo}`,
+    routeText: routesSet.size > 0 ? Array.from(routesSet).join(' | ') : '-',
 
     truckCount20,
     truckCount40,

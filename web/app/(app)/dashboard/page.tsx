@@ -1178,9 +1178,9 @@ export default function DashboardPage() {
               sanitizedCompanyBillingChart.length > 0 ? (
                 <div style={{ width: '100%', minWidth: 0, height: 280, position: 'relative' }}>
                   <ResponsiveContainer width="100%" height={280}>
-                    <BarChart data={sanitizedCompanyBillingChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
+                    <BarChart data={sanitizedCompanyBillingChart} margin={{ top: 15, right: 20, left: 10, bottom: 48 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
-                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
+                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={54} />
                       <YAxis
                         stroke={isDark ? '#60A5FA' : '#1D4ED8'}
                         tick={{ fill: chartTickColor }}
@@ -1189,7 +1189,7 @@ export default function DashboardPage() {
                         tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
                       />
                       <RechartsTooltip contentStyle={chartTooltipStyle} itemStyle={chartTooltipItemStyle} formatter={(val: any) => formatCurrencyINR(Number(val))} />
-                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
+                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 18 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
                       <Bar dataKey="totalBilling" name="Billed Revenue (₹)" fill={isDark ? '#60A5FA' : '#1D4ED8'} minPointSize={4} radius={[3, 3, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
@@ -1311,9 +1311,9 @@ export default function DashboardPage() {
               sanitizedPendingCompanyChart.length > 0 ? (
                 <div style={{ width: '100%', minWidth: 0, height: 250, position: 'relative' }}>
                   <ResponsiveContainer width="100%" height={250}>
-                    <BarChart data={sanitizedPendingCompanyChart} margin={{ top: 15, right: 20, left: 10, bottom: 25 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} opacity={0.6} />
-                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
+                    <BarChart data={sanitizedPendingCompanyChart} margin={{ top: 15, right: 20, left: 10, bottom: 48 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartTickColor} opacity={0.6} />
+                      <XAxis dataKey="companyName" stroke={chartTickColor} tick={{ fill: chartTickColor }} style={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={54} />
                       <YAxis
                         yAxisId="left"
                         orientation="left"
@@ -1340,7 +1340,7 @@ export default function DashboardPage() {
                           name.includes('Amount') ? 'Est. Amount' : 'Pending Jobs Count',
                         ]}
                       />
-                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 6 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
+                      <Legend wrapperStyle={{ color: isDark ? '#F1F5F9' : '#1E293B', fontSize: 12, paddingTop: 18 }} formatter={(value) => <span style={{ color: isDark ? '#F1F5F9' : '#1E293B' }}>{value}</span>} />
                       <Bar yAxisId="left" dataKey="amount" name="Pending Amount (₹)" fill={isDark ? '#FBBF24' : '#D97706'} minPointSize={4} radius={[3, 3, 0, 0]} />
                       <Bar yAxisId="right" dataKey="count" name="Unbilled Jobs Count" fill={isDark ? '#2DD4BF' : '#0D9488'} minPointSize={4} radius={[3, 3, 0, 0]} />
                     </BarChart>

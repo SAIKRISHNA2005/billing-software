@@ -295,67 +295,59 @@ export default function CreateBillPage() {
   };
 
   const handleProcessBill = async () => {
-    Modal.confirm({
-      title: 'Process Bill Confirmation',
-      content: `Are you sure you want to process this bill for ${formatCurrencyINR(totalAmount)}? An official Bill Number will be permanently assigned and cannot be deleted.`,
-      okText: 'Process & Generate Bill Number',
-      okType: 'primary',
-      onOk: async () => {
-        if (submitting) return;
-        setSubmitting(true);
-        try {
-          const values = await form.validateFields();
-          const baseKey = await draft.beginSubmission();
-          if (!baseKey) return;
-          // First create draft or ensure bill exists
-          let billId = draftIdParam;
-          if (!billId) {
-            const createRes = await axios.post(
-              '/api/billing/bills',
-              {
-                companyId: companyIdParam,
-                clientId: clientIdParam,
-                enquiryIds: enquiryIdsStr ? enquiryIdsStr.split(',') : [],
-                billingDate: values.billingDate.format('YYYY-MM-DD'),
-                remarks: values.remarks,
-                items
-              },
-              { headers: { 'x-idempotency-key': `${baseKey}_create` } }
-            );
-            if (!createRes.data || !createRes.data.success) {
-              throw new Error(createRes.data?.message || 'Failed to create bill draft prior to processing.');
-            }
-            billId = createRes.data.data.id;
-          }
-
-          // Process the bill
-          const procRes = await axios.post(
-            `/api/billing/bills/${billId}/process`,
-            {
-              billingDate: values.billingDate.format('YYYY-MM-DD'),
-              remarks: values.remarks,
-              items
-            },
-            { headers: { 'x-idempotency-key': `${baseKey}_process` || createIdempotencyKey('bill_proc') } }
-          );
-
-          if (procRes.data && procRes.data.success) {
-            await draft.markSubmissionSuccess();
-            message.success(`Bill Processed! Assigned Bill Number: ${procRes.data.data.billNumber}`);
-            router.push('/billing/processed');
-          } else {
-            const msg = procRes.data?.message || 'Failed to process bill';
-            await draft.markSubmissionFailure(new Error(msg));
-            message.error(msg);
-          }
-        } catch (err: any) {
-          await draft.markSubmissionFailure(err);
-          message.error(err.response?.data?.message || err.message || 'Error processing bill');
-        } finally {
-          setSubmitting(false);
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const values = await form.validateFields();
+      const baseKey = await draft.beginSubmission();
+      if (!baseKey) return;
+      // First create draft or ensure bill exists
+      let billId = draftIdParam;
+      if (!billId) {
+        const createRes = await axios.post(
+          '/api/billing/bills',
+          {
+            companyId: companyIdParam,
+            clientId: clientIdParam,
+            enquiryIds: enquiryIdsStr ? enquiryIdsStr.split(',') : [],
+            billingDate: values.billingDate.format('YYYY-MM-DD'),
+            remarks: values.remarks,
+            items
+          },
+          { headers: { 'x-idempotency-key': `${baseKey}_create` } }
+        );
+        if (!createRes.data || !createRes.data.success) {
+          throw new Error(createRes.data?.message || 'Failed to create bill draft prior to processing.');
         }
+        billId = createRes.data.data.id;
       }
-    });
+
+      // Process the bill (authoritative endpoint)
+      const procRes = await axios.post(
+        `/api/billing/bills/${billId}/process`,
+        {
+          billingDate: values.billingDate.format('YYYY-MM-DD'),
+          remarks: values.remarks,
+          items
+        },
+        { headers: { 'x-idempotency-key': `${baseKey}_process` || createIdempotencyKey('bill_proc') } }
+      );
+
+      if (procRes.data && procRes.data.success) {
+        await draft.markSubmissionSuccess();
+        message.success(`Bill Processed! Assigned Bill Number: ${procRes.data.data.billNumber}`);
+        router.push('/billing/processed');
+      } else {
+        const msg = procRes.data?.message || 'Failed to process bill';
+        await draft.markSubmissionFailure(new Error(msg));
+        message.error(msg);
+      }
+    } catch (err: any) {
+      await draft.markSubmissionFailure(err);
+      message.error(err.response?.data?.message || err.message || 'Error processing bill');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const columns = [
@@ -541,7 +533,7 @@ export default function CreateBillPage() {
 
             <ActionConfirmPopover
               title="Process & Issue Official Bill?"
-              description="Are you sure you want to process and allocate the next sequential bill number? This creates the permanent invoice and live synchronized report."
+              description={`Permanently allocate the next sequential bill number for ${formatCurrencyINR(totalAmount)}? This creates the official invoice and updates live reports.`}
               okText="Yes, Process Bill"
               cancelText="No, Review"
               onConfirm={handleProcessBill}

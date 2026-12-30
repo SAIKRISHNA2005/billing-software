@@ -19,7 +19,7 @@ export default function PdfExportPage() {
 
       <Alert
         message="Invoice PDF vs Report PDF"
-        description="Individual bill invoice PDFs are generated using Google Docs templates (Phase 14). System reports can be printed or exported to PDF directly from their respective report screens."
+        description="Individual bill invoice PDFs are generated dynamically from the persisted invoice record and company profile settings. System reports can be printed or exported to PDF directly from their respective report screens."
         type="info"
         showIcon
         style={{ marginBottom: 24 }}

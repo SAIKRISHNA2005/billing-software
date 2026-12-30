@@ -1074,7 +1074,7 @@ export default function DailyReportPage() {
             <div>
               <span style={{ fontWeight: 700, fontSize: 16 }}>ENQUIRY / DAILY MOVEMENT DETAILS</span>
               <Text type="secondary" style={{ display: 'block', fontSize: 13, fontWeight: 400 }}>
-                Comprehensive log of 23 consignment and movement parameters for {selectedDate.format('DD-MM-YYYY')}
+                Comprehensive log of 25 consignment and movement parameters for {selectedDate.format('DD-MM-YYYY')}
               </Text>
             </div>
             <Space wrap>

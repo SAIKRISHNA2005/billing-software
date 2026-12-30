@@ -23,7 +23,12 @@ function formatTotal(val: number | null | undefined): string {
  * Generate A4 HTML invoice matching Sri Ponniamman Trans visual reference
  */
 export function generateBillHtml(data: BillData): string {
-  const currentLoadType = (data.loadType || 'Export').toUpperCase();
+  const activeLoadTypesSet = new Set<string>(
+    (Array.isArray(data.loadTypes) && data.loadTypes.length > 0
+      ? data.loadTypes
+      : (data.loadType ? String(data.loadType).split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ).map((s) => s.toUpperCase())
+  );
 
   const loadTypes = [
     { label: 'Import', key: 'IMPORT' },
@@ -313,7 +318,7 @@ export function generateBillHtml(data: BillData): string {
 
   // Checkbox generation helper
   const renderCheckbox = (label: string, key: string) => {
-    const isChecked = currentLoadType === key || currentLoadType.includes(key);
+    const isChecked = Array.from(activeLoadTypesSet).some((t) => t === key || t.includes(key));
     return `
       <span style="margin-right: 12px; display: inline-flex; align-items: center; gap: 4px;">
         <span style="display: inline-block; width: 12px; height: 12px; border: 1.2px solid #000; text-align: center; line-height: 10px; font-size: 11px; font-weight: bold;">
@@ -666,7 +671,7 @@ export function generateBillHtml(data: BillData): string {
           <div style="text-align: center; font-size: 11px; font-weight: bold; margin-bottom: 2px;">
             &#2933; Sri Vinayagar Thunai
           </div>
-          <div class="brand-title">SRI PONNIAMMAN TRANS</div>
+          <div class="brand-title">${data.company?.name ? data.company.name.toUpperCase() : 'SRI PONNIAMMAN TRANS'}</div>
           <div class="brand-subtitle">Fleet Owners & Transport Contractors</div>
           <div class="brand-address">
             No. 12/1, Coral Merchant Street, Chennai - 600 001.<br>
@@ -831,7 +836,7 @@ export function generateBillHtml(data: BillData): string {
         <div class="seal-sign-box" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 3px 6px; min-height: 105px;">
           <!-- Top: Fixed template signatory header in BOLD with minimal space below -->
           <div style="font-weight: 800; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.2px; color: #000; margin: 0 0 1px 0; line-height: 1.1;">
-            FOR SRI PONNIAMMAN TRANS
+            FOR ${data.company?.name ? data.company.name.toUpperCase() : 'SRI PONNIAMMAN TRANS'}
           </div>
 
           <!-- Middle: Sign on LEFT, Seal on RIGHT with tight spacing matching physical Sri Ponniamman stamp reference -->

@@ -27,6 +27,35 @@ export function formatCurrencyINR(amount: number | null | undefined): string {
 }
 
 /**
+ * Safely parses DD-MM-YYYY, YYYY-MM-DD, Date objects, or ISO timestamps
+ * into an Asia/Kolkata Dayjs date without UTC -1 day shifts or "Invalid Date".
+ */
+export function parseBusinessDate(date: string | number | Date | dayjs.Dayjs | null | undefined): dayjs.Dayjs | null {
+  if (!date) return null;
+  if (dayjs.isDayjs(date)) {
+    return date.isValid() ? date.tz(TIMEZONE) : null;
+  }
+  if (typeof date === 'string') {
+    const trimmed = date.trim();
+    if (!trimmed) return null;
+    // Exact DD-MM-YYYY (Indian business date string)
+    const dmy = trimmed.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (dmy) {
+      const iso = `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+      const d = dayjs.tz(iso, TIMEZONE);
+      return d.isValid() ? d : null;
+    }
+    // Exact YYYY-MM-DD (calendar date without timezone shift)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const d = dayjs.tz(trimmed, TIMEZONE);
+      return d.isValid() ? d : null;
+    }
+  }
+  const parsed = dayjs(date).tz(TIMEZONE);
+  return parsed.isValid() ? parsed : null;
+}
+
+/**
  * Formats a date string, Date object, or timestamp to DD-MM-YYYY in Asia/Kolkata
  */
 export function formatDate(date: string | number | Date | null | undefined): string {
@@ -34,13 +63,12 @@ export function formatDate(date: string | number | Date | null | undefined): str
   if (typeof date === 'string') {
     const trimmed = date.trim();
     if (!trimmed) return '-';
-    // If already in DD-MM-YYYY format, return directly
     if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) {
       return trimmed;
     }
   }
-  const parsed = dayjs(date).tz(TIMEZONE);
-  if (!parsed.isValid()) return '-';
+  const parsed = parseBusinessDate(date);
+  if (!parsed) return '-';
   return parsed.format('DD-MM-YYYY');
 }
 

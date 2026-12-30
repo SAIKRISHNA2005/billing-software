@@ -8,7 +8,7 @@ import axios from 'axios';
 import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
-import { formatCurrencyINR } from '@/lib/utils/format';
+import { formatCurrencyINR, formatDate, parseBusinessDate } from '@/lib/utils/format';
 import { parseToPaise, addPaise, paiseToRupeesNumber } from '@/lib/utils/finance';
 import { ActionConfirmPopover } from '@/components/common/ActionConfirmPopover';
 
@@ -36,7 +36,7 @@ export default function EditProcessedBillPage() {
         setBill(b);
         setItems(b.items || []);
         form.setFieldsValue({
-          billingDate: b.billingDate ? dayjs(b.billingDate, 'YYYY-MM-DD') : dayjs(),
+          billingDate: b.billingDate ? (parseBusinessDate(b.billingDate) || dayjs()) : dayjs(),
           remarks: b.remarks
         });
       } else {
@@ -188,9 +188,8 @@ export default function EditProcessedBillPage() {
       render: (val: number, record: any) => (
         <InputNumber
           style={{ width: '100%' }}
-          min={0}
           value={val}
-          onChange={(v) => handleItemChange(record.id, 'amount', v || 0)}
+          onChange={(v) => handleItemChange(record.id, 'amount', v ?? 0)}
         />
       )
     },

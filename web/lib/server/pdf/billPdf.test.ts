@@ -717,7 +717,7 @@ describe('Bill PDF System Tests', () => {
     expect(html).toContain('0009876543210');
     expect(html).toContain('SBIN0001234');
     expect(html).toContain('HARBOUR BRANCH');
-    expect(html).toContain('FOR SRI PONNIAMMAN TRANS');
+    expect(html).toContain('FOR QA LOGISTICS PVT LTD');
     expect(html).not.toContain('HDFC0001234');
     expect(html).not.toContain('50200012345678');
 

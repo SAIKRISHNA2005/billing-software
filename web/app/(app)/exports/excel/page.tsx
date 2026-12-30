@@ -103,7 +103,7 @@ export default function ExcelExportPage() {
             style={{ borderRadius: 8, height: '100%' }}
           >
             <Paragraph>
-              Download a complete point-in-time `.xlsx` workbook copy of the database to your local machine.
+              Download a complete point-in-time .xlsx workbook copy of the database to your local machine.
             </Paragraph>
             <div style={{ marginTop: 24, textAlign: 'center' }}>
               <Button

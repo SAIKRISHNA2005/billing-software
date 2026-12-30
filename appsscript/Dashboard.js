@@ -54,14 +54,33 @@ var DashboardModule = (function () {
   function formatDateISO(d) {
     if (!d) return '';
     if (typeof d === 'string') {
-      if (d.indexOf('T') !== -1) return d.substring(0, 10);
-      if (d.match(/^\d{4}-\d{2}-\d{2}$/)) return d;
+      var trimmed = d.trim();
+      if (!trimmed) return '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+      var dmy = trimmed.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (dmy) return dmy[3] + '-' + dmy[2] + '-' + dmy[1];
+      if (trimmed.indexOf('T') !== -1) {
+        try {
+          var isoDate = new Date(trimmed);
+          if (!isNaN(isoDate.getTime())) {
+            // Convert UTC instant to Asia/Kolkata (+05:30) business date (DEF-3 / DEF-14)
+            var istMs = isoDate.getTime() + (330 * 60 * 1000);
+            var istObj = new Date(istMs);
+            return istObj.getUTCFullYear() + '-' + ('0' + (istObj.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + istObj.getUTCDate()).slice(-2);
+          }
+        } catch (_isoErr) {
+          return trimmed.substring(0, 10);
+        }
+        return trimmed.substring(0, 10);
+      }
     }
     try {
       var dateObj = new Date(d);
-      var year = dateObj.getFullYear();
-      var month = ('0' + (dateObj.getMonth() + 1)).slice(-2);
-      var day = ('0' + dateObj.getDate()).slice(-2);
+      if (isNaN(dateObj.getTime())) return '';
+      var ist = new Date(dateObj.getTime() + (330 * 60 * 1000));
+      var year = ist.getUTCFullYear();
+      var month = ('0' + (ist.getUTCMonth() + 1)).slice(-2);
+      var day = ('0' + ist.getUTCDate()).slice(-2);
       return year + '-' + month + '-' + day;
     } catch (e) {
       return String(d).substring(0, 10);

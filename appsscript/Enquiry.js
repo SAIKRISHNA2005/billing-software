@@ -371,7 +371,7 @@ const EnquiryModule = {
       truckCount20: parseInt(data.truckCount20, 10) || 0,
       truckCount40: parseInt(data.truckCount40, 10) || 0,
       billId: '',
-      completedAt: new Date().toISOString(),
+      completedAt: String(data.stage || 'COMPLETED').toUpperCase() === 'COMPLETED' ? new Date().toISOString() : '',
       active: true,
     };
 
@@ -1099,6 +1099,29 @@ const EnquiryModule = {
 
     const updated = SheetRepo.updateRow('enquiries', id, patch, session.userId, { requireOcc: true });
     writeAuditLog('enquiries', id, 'UPDATE', oldRecord, updated, session.userId);
+
+    // Sync gate-time / movement fields from enquiry update to linked MOV-* record (DEF-5)
+    const movementFields = ['companyInTime', 'companyOutTime', 'printInTime', 'printOutTime', 'portInTime', 'portOutTime', 'movementStatus', 'shippingStatus'];
+    const movPatch = {};
+    let hasMovField = false;
+    movementFields.forEach((f) => {
+      if (Object.prototype.hasOwnProperty.call(patch, f)) {
+        movPatch[f] = patch[f];
+        hasMovField = true;
+      }
+    });
+    if (hasMovField) {
+      try {
+        const allMovs = SheetRepo.getAllRows('movements', true) || [];
+        const linkedMov = allMovs.find((m) => String(m.enquiryId) === String(id));
+        if (linkedMov && linkedMov.id) {
+          const updatedMov = SheetRepo.updateRow('movements', linkedMov.id, movPatch, session.userId);
+          writeAuditLog('movements', linkedMov.id, 'SYNC_FROM_ENQUIRY', linkedMov, updatedMov, session.userId);
+        }
+      } catch (movErr) {
+        Logger.log('Warning: failed to sync movement fields for enquiry ' + id + ': ' + (movErr && movErr.message ? movErr.message : movErr));
+      }
+    }
 
     // Auto-Sync Enquiry Expenses (Rule D8)
     if (typeof ExpensesModule !== 'undefined' && ExpensesModule.syncEnquiryExpenses) {

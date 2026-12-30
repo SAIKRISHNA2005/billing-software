@@ -615,13 +615,10 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
     message.success(`Set ${fieldName} to current time`);
   };
 
-  // Handle vehicle selected from auto-complete
-  const handleSelectVehicle = (value: string, option: any) => {
-    if (option.item?.vendorId) {
-      if (!form.getFieldValue('vendorId')) {
-        form.setFieldsValue({ vendorId: option.item.vendorId });
-      }
-    }
+  // Handle vehicle selected from auto-complete (do not silently auto-assign vendorId — DEF-6)
+  const handleSelectVehicle = (_value: string, _option: any) => {
+    void _value;
+    void _option;
   };
 
   // Handle driver selected from auto-complete
@@ -2302,8 +2299,13 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                       </Descriptions.Item>
                     )
                   ))}
-                  <Descriptions.Item label="Client Total">
+                  <Descriptions.Item label="Gross Client Total">
                     <strong style={{ color: '#17324D', fontVariantNumeric: 'tabular-nums' }}>{formatCurrencyINR(clientTotalCharges)}</strong>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Net Suggested Billable">
+                    <strong style={{ color: '#15803D', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrencyINR(Math.max(0, clientTotalCharges - advanceAmount - extraAdvance))}
+                    </strong>
                   </Descriptions.Item>
                   <Descriptions.Item label="Vendor Payable">
                     <strong style={{ color: '#3F6F4A', fontVariantNumeric: 'tabular-nums' }}>{formatCurrencyINR(vendorFinance.totalPayable)}</strong>

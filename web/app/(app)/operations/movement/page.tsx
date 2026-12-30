@@ -594,8 +594,23 @@ function VehicleManagementContent() {
       key: 'validityAlerts',
       width: 220,
       render: (_, record) => {
+        const expiryFields = [
+          record.fitnessValidUpTo,
+          record.taxValidUpTo,
+          record.insuranceValidUpTo,
+          record.puccValidUpTo,
+          record.permitValidUpTo,
+          record.nationalPermitValidUpTo,
+        ];
+        const missingCount = expiryFields.filter((d) => !d || String(d).trim() === '' || String(d).trim() === '-').length;
         const alerts = getVehicleAlerts(record);
         if (alerts.length === 0) {
+          if (missingCount === expiryFields.length) {
+            return <Tag color="default">Missing Dates</Tag>;
+          }
+          if (missingCount > 0) {
+            return <Tag color="warning">{missingCount} Missing</Tag>;
+          }
           return <Tag color="success">All Valid</Tag>;
         }
         return (

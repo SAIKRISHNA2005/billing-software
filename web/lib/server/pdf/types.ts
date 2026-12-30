@@ -60,6 +60,7 @@ export interface BillData {
 
   // Bill Details Section
   loadType: 'Import' | 'Export' | 'Empty' | 'Offload' | 'Flatrack' | string;
+  loadTypes?: string[];
   containerFrom: string;
   containerTo: string;
   routeText: string;
