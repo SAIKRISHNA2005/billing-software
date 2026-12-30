@@ -89,11 +89,12 @@ export async function fetchAllBillsPages(
 
 /**
  * Computes total outstanding receivables in integer paise (exact, no float drift).
- * Only counts positive pending balances on non-deleted bills (never negative overpayments).
+ * Only counts positive pending balances on non-deleted PROCESSED bills (excludes DRAFTs & overpayments).
  */
 export function sumPendingReceivablesINR(bills: BillSummaryLike[]): number {
   let paise = 0;
   for (const b of bills) {
+    if (String(b.status || '').toUpperCase() !== 'PROCESSED') continue;
     const raw = b.pendingAmount ?? b.outstandingAmount ?? 0;
     const p = Math.round((Number(raw) || 0) * 100);
     if (p > 0) paise += p;

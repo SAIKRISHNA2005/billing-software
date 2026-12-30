@@ -256,7 +256,7 @@ export default function ClientPaymentsPage() {
           >
             <Select placeholder="Choose bill to pay" showSearch optionFilterProp="children">
               {bills
-                .filter((b) => (b.pendingAmount === undefined ? true : b.pendingAmount > 0))
+                .filter((b) => String(b.status || '').toUpperCase() === 'PROCESSED' && (b.pendingAmount === undefined ? true : b.pendingAmount > 0))
                 .map((b) => (
                   <Option key={b.id} value={b.id}>
                     {b.billNumber} - {b.clientName || clients.find((c) => c.id === b.clientId)?.name || b.clientId || '-'} (Pending: {formatCurrencyINR(b.pendingAmount ?? b.totalAmount)})

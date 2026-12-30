@@ -58,9 +58,9 @@ describe('QA-E2E-006: normalizeVendorReportResponse', () => {
 // ---------------------------------------------------------------------------
 describe('QA-E2E-004 & QA-E2E-005: billingPayments helpers', () => {
   it('fetches bills across multiple pages (beyond page 1) and deduplicates', async () => {
-    const page1 = Array.from({ length: 20 }, (_, i) => ({ id: `B-${i + 1}`, billNumber: `${i + 1}/2026-27`, clientId: 'C1', clientName: 'Client One', pendingAmount: 100 }));
-    const page2 = Array.from({ length: 20 }, (_, i) => ({ id: `B-${i + 21}`, billNumber: `${i + 21}/2026-27`, clientId: 'C2', clientName: 'Client Two', pendingAmount: 200 }));
-    const page3 = [{ id: 'B-41', billNumber: '41/2026-27', clientId: 'C2', clientName: 'Client Two', pendingAmount: 300.55 }, { id: 'B-1', billNumber: '1/2026-27', clientId: 'C1', clientName: 'Client One', pendingAmount: 100 }];
+    const page1 = Array.from({ length: 20 }, (_, i) => ({ id: `B-${i + 1}`, billNumber: `${i + 1}/2026-27`, status: 'PROCESSED', clientId: 'C1', clientName: 'Client One', pendingAmount: 100 }));
+    const page2 = Array.from({ length: 20 }, (_, i) => ({ id: `B-${i + 21}`, billNumber: `${i + 21}/2026-27`, status: 'PROCESSED', clientId: 'C2', clientName: 'Client Two', pendingAmount: 200 }));
+    const page3 = [{ id: 'B-41', billNumber: '41/2026-27', status: 'PROCESSED', clientId: 'C2', clientName: 'Client Two', pendingAmount: 300.55 }, { id: 'B-1', billNumber: '1/2026-27', status: 'PROCESSED', clientId: 'C1', clientName: 'Client One', pendingAmount: 100 }];
 
     const fetcher = vi.fn(async (page: number) => ({
       success: true,
@@ -80,11 +80,12 @@ describe('QA-E2E-004 & QA-E2E-005: billingPayments helpers', () => {
     expect(sumPendingReceivablesINR(out.bills)).toBe(6300.55);
   });
 
-  it('ignores negative overpayments and avoids floating-point drift', () => {
+  it('ignores negative overpayments, excludes DRAFT bills, and avoids floating-point drift', () => {
     expect(sumPendingReceivablesINR([
-      { id: '1', pendingAmount: 0.1 },
-      { id: '2', pendingAmount: 0.2 },
-      { id: '3', pendingAmount: -10.2 },
+      { id: '1', status: 'PROCESSED', pendingAmount: 0.1 },
+      { id: '2', status: 'PROCESSED', pendingAmount: 0.2 },
+      { id: '3', status: 'PROCESSED', pendingAmount: -10.2 },
+      { id: '4', status: 'DRAFT', pendingAmount: 18400 },
     ])).toBe(0.3);
   });
 
