@@ -93,6 +93,7 @@ describe('2026-12-28 Financial Reconciliation & Ledger-Derived Outstanding Rules
         {
           id: 'BIL-BLANK-1',
           billNumber: '2/2026-27',
+          status: 'PROCESSED',
           clientId: 'CLI-1',
           billingDate: '2026-12-01',
           totalAmount: 30000,
@@ -103,6 +104,7 @@ describe('2026-12-28 Financial Reconciliation & Ledger-Derived Outstanding Rules
         {
           id: 'BIL-10001',
           billNumber: '1/2026-27',
+          status: 'PROCESSED',
           clientId: 'CLI-1',
           billingDate: '2026-11-01',
           totalAmount: 20000,
@@ -140,6 +142,7 @@ describe('2026-12-28 Financial Reconciliation & Ledger-Derived Outstanding Rules
         {
           id: 'BIL-LIVE',
           billNumber: '5/2026-27',
+          status: 'PROCESSED',
           clientId: 'CLI-1',
           billingDate: '2026-12-10',
           totalAmount: 10000,
@@ -147,8 +150,17 @@ describe('2026-12-28 Financial Reconciliation & Ledger-Derived Outstanding Rules
           outstandingAmount: 10000, // stale cache
         },
         {
+          id: 'BIL-DRAFT',
+          billNumber: '',
+          status: 'DRAFT',
+          clientId: 'CLI-1',
+          billingDate: '2026-12-10',
+          totalAmount: 25000,
+        },
+        {
           id: 'BIL-DEL',
           billNumber: '6/2026-27',
+          status: 'PROCESSED',
           clientId: 'CLI-1',
           billingDate: '2026-12-10',
           totalAmount: 50000,

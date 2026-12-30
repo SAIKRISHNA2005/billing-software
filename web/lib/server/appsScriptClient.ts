@@ -91,6 +91,13 @@ export function getHttpStatusForApiResponse<T = unknown>(result: ApiResponse<T>)
     return 500;
   }
 
+  if (
+    code === 'NOT_FOUND' ||
+    msg.includes('not found')
+  ) {
+    return 404;
+  }
+
   return 400;
 }
 

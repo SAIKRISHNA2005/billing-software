@@ -58,7 +58,7 @@ export default function NewEnquiryPage() {
 
       {/* Header */}
       <div style={{ marginBottom: 24 }}>
-        <Title level={2} style={{ margin: 0, color: '#1E2933' }}>
+        <Title level={1} style={{ margin: 0, color: '#1E2933', fontSize: 28 }}>
           <FileAddOutlined style={{ marginRight: 10, color: '#17324D' }} />
           Add Transport Enquiry
         </Title>

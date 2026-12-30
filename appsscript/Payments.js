@@ -56,18 +56,27 @@ const PaymentsModule = (function () {
     const allBills = SheetRepo.getAllRows('bills', true) || [];
     const billClientMap = {};
     allBills.forEach(function (b) {
-      if (b && b.id) billClientMap[String(b.id)] = { clientId: b.clientId || '', clientName: b.clientName || clientNameMap[String(b.clientId)] || '' };
+      if (b && b.id) {
+        billClientMap[String(b.id)] = {
+          clientId: b.clientId || '',
+          clientName: b.clientName || clientNameMap[String(b.clientId)] || '',
+          billNumber: b.billNumber ? String(b.billNumber).trim() : '',
+        };
+      }
     });
 
     payments = payments.map(function (p) {
       const existingName = p.clientName ? String(p.clientName).trim() : '';
-      if (existingName) return p;
+      const existingBillNum = p.billNumber ? String(p.billNumber).trim() : '';
+      if (existingName && existingBillNum) return p;
       const bMeta = p.billId ? billClientMap[String(p.billId)] : null;
       const resolvedId = p.clientId || (bMeta ? bMeta.clientId : '');
-      const resolvedName = clientNameMap[String(resolvedId)] || (bMeta ? bMeta.clientName : '') || '';
+      const resolvedName = existingName || clientNameMap[String(resolvedId)] || (bMeta ? bMeta.clientName : '') || '';
+      const resolvedBillNum = existingBillNum || (bMeta ? bMeta.billNumber : '') || '';
       return Object.assign({}, p, {
         clientId: resolvedId,
         clientName: resolvedName,
+        billNumber: resolvedBillNum,
       });
     });
 
@@ -308,6 +317,8 @@ const PaymentsModule = (function () {
 
     bills.forEach(function (b) {
       if (!b || b.deletedAt) return;
+      // Only PROCESSED bills represent finalized accounts receivable eligible for payment/ageing.
+      if (String(b.status || '').toUpperCase() !== 'PROCESSED') return;
       // Derive authoritative outstanding in integer paise from verified bill total and payment ledger
       // (never coerce blank outstandingAmount to 0 and never blindly trust stale conflicting cached cells).
       const billPayments = paymentsByBillId[String(b.id)] || [];

@@ -454,7 +454,7 @@ describe('Final Remediation — Historical Financial & Orphan Prevention Consist
       }),
       'tok-valid'
     );
-    expect(res.status).toBe(400); // getHttpStatusForApiResponse defaults unmapped codes (incl. NOT_FOUND) to 400
+    expect(res.status).toBe(404); // OBS-P99-04: getHttpStatusForApiResponse maps NOT_FOUND to 404
     const body = await res.json();
     expect(body.success).toBe(false);
 

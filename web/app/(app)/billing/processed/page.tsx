@@ -359,7 +359,7 @@ export default function ProcessedBillsPage() {
     {
       title: 'Actions',
       key: 'actions',
-      width: 170,
+      width: 240,
       fixed: 'right' as const,
       align: 'center',
       render: (_: any, record: any) => (

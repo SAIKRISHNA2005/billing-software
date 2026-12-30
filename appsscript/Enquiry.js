@@ -802,6 +802,7 @@ const EnquiryModule = {
           const cliName = (cliMap.get(e.clientId) || '').toLowerCase();
 
           const match =
+            String(e.id || '').toLowerCase().includes(search) ||
             String(e.enquiryNumber || '').toLowerCase().includes(search) ||
             String(e.transactionNumber || '').toLowerCase().includes(search) ||
             String(e.bookingNumber || '').toLowerCase().includes(search) ||

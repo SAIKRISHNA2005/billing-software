@@ -447,12 +447,10 @@ export default function GeneralExpensesPage() {
           <Card size="small" className="spt-kpi-card spt-kpi-teal">
             <Statistic
               title={<span style={{ fontSize: 12, textTransform: 'uppercase', color: '#5F6B73', fontWeight: 600 }}>Electricity & Internet</span>}
-              value={
+              value={formatCurrencyINR(
                 (summaryTotals.categoryBreakdown['Electricity'] || 0) +
                 (summaryTotals.categoryBreakdown['Internet'] || 0)
-              }
-              precision={2}
-              prefix="₹"
+              )}
               valueStyle={{ color: '#2F6F73', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

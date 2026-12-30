@@ -387,6 +387,7 @@ export default function AppShell({ children }: AppShellProps) {
                 width: collapsed && !isMobile ? '36px' : '100%',
               }}
               title="Sign Out"
+              aria-label="Sign Out"
             >
               {(!collapsed || isMobile) && 'Sign Out'}
             </Button>
@@ -427,6 +428,7 @@ export default function AppShell({ children }: AppShellProps) {
               onClick={() => setCollapsed(!collapsed)}
               style={{ fontSize: 16, width: 34, height: 34, flexShrink: 0, color: themeMode === 'dark' ? '#FFFFFF' : '#34424C' }}
               title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
             />
             <Text strong style={{ fontSize: isMobile ? 13.5 : 15, color: themeMode === 'dark' ? '#FFFFFF' : '#1E2933', letterSpacing: '0.2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
               {isMobile ? 'Sri Ponniamman Trans' : 'Transport & Logistics Management System'}
@@ -438,6 +440,7 @@ export default function AppShell({ children }: AppShellProps) {
             <Tooltip title={themeMode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
               <Button
                 onClick={toggleTheme}
+                aria-label={themeMode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 icon={
                   themeMode === 'dark' ? (
                     <SunOutlined style={{ color: '#F59E0B', fontSize: 16 }} />

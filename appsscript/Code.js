@@ -79,7 +79,7 @@ const ACTION_HANDLERS = {
   'companies.create': function(payload, sessionToken) { return MasterDataModule.create('companies', payload, sessionToken); },
   'companies.update': function(payload, sessionToken) { return MasterDataModule.update('companies', payload.id, payload.patch || payload, sessionToken); },
   'companies.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('companies', payload.id, sessionToken); },
-  'companies.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('companies', payload.id, sessionToken); },
+  'companies.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('companies', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'companies.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('companies', payload, sessionToken); },
 
   // Master Data Generic Actions: Clients
@@ -88,7 +88,7 @@ const ACTION_HANDLERS = {
   'clients.create': function(payload, sessionToken) { return MasterDataModule.create('clients', payload, sessionToken); },
   'clients.update': function(payload, sessionToken) { return MasterDataModule.update('clients', payload.id, payload.patch || payload, sessionToken); },
   'clients.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('clients', payload.id, sessionToken); },
-  'clients.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('clients', payload.id, sessionToken); },
+  'clients.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('clients', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'clients.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('clients', payload, sessionToken); },
 
   // Master Data Generic Actions: Vendors
@@ -97,7 +97,7 @@ const ACTION_HANDLERS = {
   'vendors.create': function(payload, sessionToken) { return MasterDataModule.create('vendors', payload, sessionToken); },
   'vendors.update': function(payload, sessionToken) { return MasterDataModule.update('vendors', payload.id, payload.patch || payload, sessionToken); },
   'vendors.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('vendors', payload.id, sessionToken); },
-  'vendors.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vendors', payload.id, sessionToken); },
+  'vendors.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vendors', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'vendors.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('vendors', payload, sessionToken); },
 
   // Master Data Generic Actions: Vehicles
@@ -107,7 +107,7 @@ const ACTION_HANDLERS = {
   'vehicles.update': function(payload, sessionToken) { return MasterDataModule.update('vehicles', payload.id, payload.patch || payload, sessionToken); },
   'vehicles.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('vehicles', payload.id, sessionToken); },
   'vehicles.delete': function(payload, sessionToken) { return MasterDataModule.deleteVehicle(payload.id, sessionToken); },
-  'vehicles.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vehicles', payload.id, sessionToken); },
+  'vehicles.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('vehicles', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'vehicles.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('vehicles', payload, sessionToken); },
   'vehicles.alerts': function(payload, sessionToken) {
     SessionModule.requireSession(sessionToken);
@@ -120,7 +120,7 @@ const ACTION_HANDLERS = {
   'drivers.create': function(payload, sessionToken) { return MasterDataModule.create('drivers', payload, sessionToken); },
   'drivers.update': function(payload, sessionToken) { return MasterDataModule.update('drivers', payload.id, payload.patch || payload, sessionToken); },
   'drivers.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('drivers', payload.id, sessionToken); },
-  'drivers.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('drivers', payload.id, sessionToken); },
+  'drivers.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('drivers', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'drivers.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('drivers', payload, sessionToken); },
 
   // Containers Actions
@@ -129,7 +129,7 @@ const ACTION_HANDLERS = {
   'containers.create': function(payload, sessionToken) { return MasterDataModule.create('containers', payload, sessionToken); },
   'containers.update': function(payload, sessionToken) { return MasterDataModule.update('containers', payload.id, payload.patch || payload, sessionToken); },
   'containers.deactivate': function(payload, sessionToken) { return MasterDataModule.deactivate('containers', payload.id, sessionToken); },
-  'containers.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('containers', payload.id, sessionToken); },
+  'containers.reactivate': function(payload, sessionToken) { return MasterDataModule.reactivate('containers', payload.id, sessionToken, payload && payload.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: payload.expectedUpdatedAt } : undefined); },
   'containers.lookup': function(payload, sessionToken) { return MasterDataModule.lookup('containers', payload, sessionToken); },
 
 

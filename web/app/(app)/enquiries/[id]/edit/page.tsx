@@ -32,7 +32,7 @@ export default function EditEnquiryPage() {
           const drv = responseData.data.driver;
           const con = responseData.data.container;
 
-          // Merge fields for the form (preserve enquiry's authoritative updatedAt for OCC!)
+          // Merge fields for the form (preserve enquiry identity, creation time & updatedAt for OCC!)
           const merged = {
             ...enq,
             vehicleNumber: veh?.vehicleNumber || enq.vehicleNumber,
@@ -41,6 +41,8 @@ export default function EditEnquiryPage() {
             containerNumber: con?.containerNumber || enq.containerNumber,
             containerType: con?.containerType,
             ...mov,
+            id: enq.id,
+            createdAt: enq.createdAt,
             updatedAt: enq.updatedAt,
           };
           setInitialData(merged);

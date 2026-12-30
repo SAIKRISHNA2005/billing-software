@@ -178,10 +178,16 @@ export default function DashboardPage() {
       }
       return data;
     },
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
+    staleTime: 60 * 1000,
     refetchIntervalInBackground: false,
+    // Non-overlapping poll: never trigger while a dashboard fetch is already in flight
     refetchInterval: autoRefresh
-      ? () => (typeof document !== 'undefined' && document.visibilityState === 'visible' ? 30 * 1000 : false)
+      ? (query) => {
+          if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false;
+          if (query.state.fetchStatus === 'fetching') return false;
+          return 120 * 1000;
+        }
       : false,
   });
 
@@ -190,11 +196,12 @@ export default function DashboardPage() {
   const isBackgroundRefreshing = isFetching && !isLoading;
 
   const fetchDashboard = useCallback(async () => {
+    if (isFetching) return;
     const res = await refetch();
     if (res.isError) {
       message.error(getDashboardErrorMessage(res.error));
     }
-  }, [refetch]);
+  }, [isFetching, refetch]);
 
   useEffect(() => {
     if (isError && summary) {
@@ -607,7 +614,7 @@ export default function DashboardPage() {
         }}
       >
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <DashboardOutlined style={{ marginRight: 8, color: isDark ? '#38BDF8' : '#17324D' }} />
             Management Control Room
           </Title>
@@ -625,9 +632,9 @@ export default function DashboardPage() {
           )}
           <span>
             <Text type="secondary" style={{ marginRight: 8, fontSize: 12.5, color: isDark ? '#CBD5E1' : undefined }}>
-              Auto-Refresh (30s):
+              Auto-Refresh (2m):
             </Text>
-            <Switch checked={autoRefresh} onChange={setAutoRefresh} size="small" />
+            <Switch checked={autoRefresh} onChange={setAutoRefresh} size="small" aria-label="Toggle dashboard auto-refresh" />
           </span>
           <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading || isBackgroundRefreshing}>
             Refresh

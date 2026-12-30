@@ -249,6 +249,7 @@ export default function TrashbinPage() {
     {
       title: 'Details / Description',
       key: 'subtitle',
+      width: 260,
       render: (_: any, record: TrashItem) => (
         <div>
           <Text style={{ color: isDark ? '#CBD5E1' : '#334155' }}>
@@ -297,7 +298,7 @@ export default function TrashbinPage() {
       title: 'Master Workbook Sheet',
       dataIndex: 'sheetName',
       key: 'sheetName',
-      width: 190,
+      width: 210,
       render: (sheet: string) => (
         <code
           style={{

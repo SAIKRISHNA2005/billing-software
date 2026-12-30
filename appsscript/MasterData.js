@@ -69,10 +69,15 @@ const MasterDataModule = {
     // Batched single read of sheet
     let rows = SheetRepo.getAllRows(entity, false);
 
-    // Apply active filter
+    // Apply active filter (tolerate legacy containers sheets that lack an active column)
     if (activeFilter !== undefined && activeFilter !== 'all') {
       const isTargetActive = String(activeFilter) === 'true';
-      rows = rows.filter((r) => Boolean(r.active) === isTargetActive);
+      rows = rows.filter((r) => {
+        if (entity === 'containers' && (r.active === undefined || r.active === null || String(r.active).trim() === '')) {
+          return isTargetActive === true;
+        }
+        return Boolean(r.active) === isTargetActive;
+      });
     }
 
     // Apply search across primary fields
@@ -323,6 +328,16 @@ const MasterDataModule = {
       throw new Error('Record not found with ID "' + id + '" in ' + entity);
     }
 
+    // Prevent repeated deactivation from overwriting the original deletedAt timestamp
+    const alreadyInactive =
+      !SheetRepo.isRowActive(oldRecord) &&
+      (entity === 'vehicles' || Boolean(oldRecord.deletedAt));
+    if (alreadyInactive) {
+      const dupDeactErr = new Error('CONCURRENCY_CONFLICT: Record "' + id + '" in ' + entity + ' is already inactive.');
+      dupDeactErr.code = 'CONCURRENCY_CONFLICT';
+      throw dupDeactErr;
+    }
+
     // Phase 6: Deactivation keeps the record in master (active = false) and preserves all history.
     // Vehicles must NOT be marked deletedAt or moved to vehicle-trashbin on deactivation.
     const patch = { active: false };
@@ -395,34 +410,193 @@ const MasterDataModule = {
   },
 
   /**
-   * Reactivate an inactive entity
+   * Reactivate an inactive or soft-deleted entity (including trashbin-moved vendors, drivers, containers, vehicles)
    */
-  reactivate(entity, id, sessionToken) {
+  reactivate(entity, id, sessionToken, options) {
     const session = requireSession(sessionToken);
     this._assertEntity(entity);
-    if (!id) throw new Error('ID is required.');
+    const cleanId = String(id || '').trim();
+    if (!cleanId) throw new Error('ID is required.');
 
-    const oldRecord = SheetRepo.getRowById(entity, id);
-    if (!oldRecord) {
-      throw new Error('Record not found with ID "' + id + '" in ' + entity);
+    const labelMap = {
+      companies: 'Company',
+      clients: 'Client',
+      vendors: 'Vendor',
+      drivers: 'Driver',
+      vehicles: 'Vehicle',
+      containers: 'Container',
+    };
+    const trashSheetMap = {
+      vendors: 'vendor-trashbin',
+      drivers: 'driver-trashbin',
+      containers: 'container-trashbin',
+      vehicles: 'vehicle-trashbin',
+    };
+
+    const trashSheet = trashSheetMap[entity] || null;
+    const expectedUpdatedAt =
+      options && options.expectedUpdatedAt !== undefined
+        ? options.expectedUpdatedAt
+        : undefined;
+    const occOpts = expectedUpdatedAt !== undefined
+      ? { requireOcc: true, expectedUpdatedAt: expectedUpdatedAt }
+      : undefined;
+
+    const schemaCols =
+      typeof SHEET_SCHEMAS !== 'undefined' && Array.isArray(SHEET_SCHEMAS[entity])
+        ? SHEET_SCHEMAS[entity]
+        : null;
+    const hasStatusCol = schemaCols ? schemaCols.indexOf('status') !== -1 : false;
+
+    const isRecordActive = (rec) => {
+      if (!rec) return false;
+      if (rec.deletedAt) return false;
+      if (!SheetRepo.isRowActive(rec)) return false;
+      if (entity === 'vehicles' && String(rec.vehicleStatus || '').toUpperCase() === 'INACTIVE') {
+        return false;
+      }
+      return true;
+    };
+
+    const invalidateCaches = () => {
+      if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) {
+        SpreadsheetApp.flush();
+      }
+      try {
+        if (typeof CacheService !== 'undefined') {
+          const c = CacheService.getScriptCache();
+          c.remove('TMS_DASHBOARD_SUMMARY');
+          c.remove('TRASHBIN_HISTORICAL_SYNCED');
+        }
+      } catch (ce) {
+        console.warn('[MasterData] Cache invalidation skipped after reactivate:', ce && ce.message ? ce.message : ce);
+      }
+    };
+
+    const activeRow = SheetRepo.getRowById(entity, cleanId);
+    const trashRow = trashSheet ? SheetRepo.getRowById(trashSheet, cleanId) : null;
+
+    // Case 1: Record exists in trashbin (standard path for deactivated vendors/drivers/containers and deleted vehicles)
+    if (trashRow && String(trashRow.id) === cleanId) {
+      if (activeRow && isRecordActive(activeRow)) {
+        const dupErr = new Error('CONCURRENCY_CONFLICT: Record "' + cleanId + '" in ' + entity + ' is already active.');
+        dupErr.code = 'CONCURRENCY_CONFLICT';
+        throw dupErr;
+      }
+
+      let rawSource = null;
+      if (trashRow.detailsJson) {
+        try {
+          rawSource = JSON.parse(trashRow.detailsJson);
+        } catch (parseErr) {
+          rawSource = null;
+        }
+      }
+      if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) {
+        rawSource = Object.assign({}, trashRow);
+      }
+
+      if (rawSource.id !== undefined && String(rawSource.id) !== cleanId) {
+        const mismatchErr = new Error('INTEGRITY_ERROR: Trashbin record ID mismatch for "' + cleanId + '".');
+        mismatchErr.code = 'INTEGRITY_ERROR';
+        throw mismatchErr;
+      }
+
+      if (expectedUpdatedAt !== undefined) {
+        const expectedMs = SheetRepo.validateExpectedUpdatedAt(expectedUpdatedAt);
+        const storedSourceTs = rawSource.updatedAt || trashRow.deletedAt;
+        const storedMs = SheetRepo.validateStoredUpdatedAt(storedSourceTs, trashSheet, cleanId);
+        if (expectedMs !== storedMs) {
+          const occErr = new Error('CONCURRENCY_CONFLICT: Record "' + cleanId + '" in ' + entity + ' was modified by another operation. Please refresh and retry.');
+          occErr.code = 'CONCURRENCY_CONFLICT';
+          throw occErr;
+        }
+      }
+
+      const restored = {};
+      if (schemaCols) {
+        for (let i = 0; i < schemaCols.length; i++) {
+          const col = schemaCols[i];
+          if (Object.prototype.hasOwnProperty.call(rawSource, col) && rawSource[col] !== undefined) {
+            restored[col] = rawSource[col];
+          }
+        }
+      } else {
+        Object.assign(restored, rawSource);
+        delete restored._rowNumber;
+        delete restored.detailsJson;
+        delete restored.deletedBy;
+      }
+
+      restored.id = cleanId;
+      restored.active = true;
+      restored.deletedAt = '';
+      restored.updatedAt = new Date().toISOString();
+      if (hasStatusCol) {
+        restored.status = 'ACTIVE';
+      }
+      if (entity === 'vehicles') {
+        restored.vehicleStatus = 'ACTIVE';
+      }
+
+      let updated;
+      if (activeRow) {
+        const patchExisting = Object.assign({}, restored);
+        delete patchExisting.id;
+        delete patchExisting.createdAt;
+        delete patchExisting.updatedAt;
+        updated = SheetRepo.updateRow(entity, cleanId, patchExisting, session.userId, occOpts);
+      } else {
+        updated = SheetRepo.insertRow(entity, restored, session.userId);
+      }
+
+      // Only remove trashbin entry after active row restoration succeeded
+      SheetRepo.hardDeleteRow(trashSheet, cleanId);
+      invalidateCaches();
+
+      writeAuditLog(entity, cleanId, 'REACTIVATE', trashRow, updated, session.userId);
+
+      return {
+        success: true,
+        message: (labelMap[entity] || entity.slice(0, -1)) + ' reactivated successfully.',
+        record: updated,
+      };
     }
 
-    const patch = { active: true };
+    // Case 2: Record exists in active sheet (companies, clients, in-place deactivated vehicles, or legacy soft-deleted rows)
+    if (!activeRow || String(activeRow.id) !== cleanId) {
+      throw new Error('Record not found with ID "' + cleanId + '" in ' + entity);
+    }
+
+    if (isRecordActive(activeRow)) {
+      const alreadyActiveErr = new Error('CONCURRENCY_CONFLICT: Record "' + cleanId + '" in ' + entity + ' is already active.');
+      alreadyActiveErr.code = 'CONCURRENCY_CONFLICT';
+      throw alreadyActiveErr;
+    }
+
+    const patch = { active: true, deletedAt: '' };
+    if (hasStatusCol) {
+      patch.status = 'ACTIVE';
+    }
     if (entity === 'vehicles') {
-      patch.deletedAt = '';
       patch.vehicleStatus = 'ACTIVE';
     }
-    const updated = SheetRepo.updateRow(entity, id, patch, session.userId);
+    const updated = SheetRepo.updateRow(entity, cleanId, patch, session.userId, occOpts);
 
-    if (entity === 'vehicles' && typeof TrashbinModule !== 'undefined') {
-      SheetRepo.hardDeleteRow('vehicle-trashbin', id);
+    if (trashSheet) {
+      try {
+        SheetRepo.hardDeleteRow(trashSheet, cleanId);
+      } catch (e) {
+        console.warn('[MasterData] Trashbin cleanup skipped for ' + cleanId + ':', e && e.message ? e.message : e);
+      }
     }
+    invalidateCaches();
 
-    writeAuditLog(entity, id, 'REACTIVATE', oldRecord, patch, session.userId);
+    writeAuditLog(entity, cleanId, 'REACTIVATE', activeRow, patch, session.userId);
 
     return {
       success: true,
-      message: entity.slice(0, -1) + ' reactivated successfully.',
+      message: (labelMap[entity] || entity.slice(0, -1)) + ' reactivated successfully.',
       record: updated,
     };
   },

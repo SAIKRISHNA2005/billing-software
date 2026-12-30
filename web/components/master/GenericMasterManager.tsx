@@ -281,6 +281,7 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
             size="small"
             onClick={() => handleOpenEdit(record)}
             title="Edit"
+            aria-label={`Edit ${entitySingular}`}
           />
           {isActive ? (
             <ActionConfirmPopover
@@ -297,6 +298,7 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
                 icon={<StopOutlined />}
                 size="small"
                 title="Deactivate"
+                aria-label={`Deactivate ${entitySingular}`}
                 loading={deactivateMutation.isPending}
               />
             </ActionConfirmPopover>
@@ -314,6 +316,7 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
                 icon={<CheckCircleOutlined style={{ color: '#3F6F4A' }} />}
                 size="small"
                 title="Reactivate"
+                aria-label={`Reactivate ${entitySingular}`}
                 loading={reactivateMutation.isPending}
               />
             </ActionConfirmPopover>
@@ -345,10 +348,11 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
     <div>
       <Card style={{ marginBottom: 16 }}>
         <Row gutter={[16, 16]} align="middle" justify="space-between">
-          <Col xs={24} md={12} lg={10}>
-            <Space style={{ width: '100%' }}>
+          <Col xs={24} md={16} lg={15}>
+            <Space wrap style={{ width: '100%' }}>
               <Input
                 placeholder={`Search ${entity}...`}
+                aria-label={`Search ${entity}`}
                 prefix={<SearchOutlined />}
                 value={search}
                 onChange={(e) => {
@@ -356,15 +360,17 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
                   setPage(1);
                 }}
                 allowClear
-                style={{ width: 260 }}
+                style={{ width: 240 }}
               />
               <Radio.Group
+                aria-label={`Filter ${entity} by status`}
                 value={activeFilter}
                 onChange={(e) => {
                   setActiveFilter(e.target.value);
                   setPage(1);
                 }}
                 buttonStyle="solid"
+                style={{ whiteSpace: 'nowrap' }}
               >
                 <Radio.Button value="true">Active</Radio.Button>
                 <Radio.Button value="false">Inactive</Radio.Button>
@@ -373,7 +379,7 @@ export function GenericMasterManager<T extends MasterRecord = MasterRecord>({
             </Space>
           </Col>
 
-          <Col xs={24} md={12} lg={14} style={{ textAlign: 'right' }}>
+          <Col xs={24} md={8} lg={9} style={{ textAlign: 'right' }}>
             <Space>
               {extraHeaderActions}
               <Button
