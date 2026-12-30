@@ -213,20 +213,20 @@ export default function CompletedJobsPage() {
         <Space size="small">
           <Tooltip title="View Enquiry Details">
             <Link href={`/enquiries/${rec.id}`}>
-              <Button size="small" icon={<EyeOutlined />} />
+              <Button size="small" icon={<EyeOutlined />} aria-label={`View enquiry ${rec.enquiryNumber || rec.id}`} />
             </Link>
           </Tooltip>
 
           {rec.billId ? (
             <Tooltip title={`View Bill ${rec.billId}`}>
               <Link href={`/billing/processed`}>
-                <Button size="small" icon={<AuditOutlined />} type="dashed" />
+                <Button size="small" icon={<AuditOutlined />} type="dashed" aria-label={`View bill ${rec.billId}`} />
               </Link>
             </Tooltip>
           ) : (
             <Tooltip title="Create Bill for Job">
               <Link href={`/billing/create?enquiryIds=${rec.id}&companyId=${rec.companyId}&clientId=${rec.clientId}`}>
-                <Button size="small" icon={<FileDoneOutlined />} type="primary" />
+                <Button size="small" icon={<FileDoneOutlined />} type="primary" aria-label={`Create bill for job ${rec.enquiryNumber || rec.id}`} />
               </Link>
             </Tooltip>
           )}
@@ -259,7 +259,7 @@ export default function CompletedJobsPage() {
         }}
       >
         <div>
-          <Title level={2} style={{ margin: 0, color: '#1E2933' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: '#1E2933' }}>
             <CheckCircleOutlined style={{ marginRight: 10, color: '#3F6F4A' }} />
             Completed Transport Jobs
           </Title>

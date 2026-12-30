@@ -36,7 +36,7 @@ export default function BillTemplatePreviewPage() {
             <Link href="/billing/processed">
               <Button icon={<ArrowLeftOutlined />}>Back to Processed Bills</Button>
             </Link>
-            <Title level={3} style={{ margin: 0 }}>
+            <Title level={1} style={{ margin: 0, fontSize: 24 }}>
               Sri Ponniamman Trans - Bill Template Preview
             </Title>
           </Space>

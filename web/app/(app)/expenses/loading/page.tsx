@@ -540,6 +540,7 @@ export default function LoadingExpensesPage() {
               <Button
                 size="small"
                 icon={<EyeOutlined />}
+                aria-label={`View loading expense ${record.id}`}
                 onClick={() => handleOpenViewModal(record)}
                 style={{
                   color: isDark ? '#38BDF8' : '#0284C7',
@@ -552,6 +553,7 @@ export default function LoadingExpensesPage() {
               <Button
                 size="small"
                 icon={<EditOutlined />}
+                aria-label={`Edit loading expense ${record.id}`}
                 onClick={() => handleOpenDrawer(record)}
                 style={{
                   color: isDark ? '#93C5FD' : '#2563EB',
@@ -573,6 +575,7 @@ export default function LoadingExpensesPage() {
                   size="small"
                   danger
                   icon={<DeleteOutlined />}
+                  aria-label={`Delete loading expense ${record.id}`}
                   style={{
                     color: isDark ? '#F87171' : '#DC2626',
                     borderColor: isDark ? '#7F1D1D' : '#FCA5A5',
@@ -599,7 +602,7 @@ export default function LoadingExpensesPage() {
         }}
       >
         <div>
-          <Title level={3} style={{ margin: 0, color: isDark ? '#F8FAFC' : '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 20, color: isDark ? '#F8FAFC' : '#17324D', letterSpacing: '-0.01em' }}>
             Loading Expenses
           </Title>
           <Text type="secondary" style={{ fontSize: 13, color: isDark ? '#94A3B8' : '#5F6B73' }}>

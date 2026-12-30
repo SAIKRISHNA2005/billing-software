@@ -640,6 +640,7 @@ function VehicleManagementContent() {
               type="text"
               size="small"
               icon={<EyeOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />}
+              aria-label={`View vehicle ${record.vehicleNumber || record.id} details`}
               onClick={() => handleOpenDetails(record)}
             />
           </Tooltip>
@@ -649,6 +650,7 @@ function VehicleManagementContent() {
               type="text"
               size="small"
               icon={<EditOutlined style={{ color: isDark ? '#F59E0B' : '#D97706' }} />}
+              aria-label={`Edit vehicle ${record.vehicleNumber || record.id}`}
               onClick={() => handleOpenEdit(record)}
             />
           </Tooltip>
@@ -658,6 +660,7 @@ function VehicleManagementContent() {
               type="text"
               size="small"
               icon={<FolderOpenOutlined style={{ color: isDark ? '#38BDF8' : '#0284C7' }} />}
+              aria-label={`View documents for vehicle ${record.vehicleNumber || record.id}`}
               onClick={() => {
                 setDocVehicle(record);
                 setDocModalOpen(true);
@@ -674,7 +677,7 @@ function VehicleManagementContent() {
               cancelText="No"
               okButtonProps={{ danger: true }}
             >
-              <Button type="text" size="small" icon={<DeleteOutlined style={{ color: isDark ? '#F87171' : '#DC2626' }} />} />
+              <Button type="text" size="small" icon={<DeleteOutlined style={{ color: isDark ? '#F87171' : '#DC2626' }} />} aria-label={`Delete vehicle ${record.vehicleNumber || record.id}`} />
             </Popconfirm>
           </Tooltip>
         </Space>
@@ -696,7 +699,7 @@ function VehicleManagementContent() {
         }}
       >
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <CarOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Vehicle Fleet &amp; RC Management
           </Title>

@@ -465,7 +465,13 @@ export default function AppShell({ children }: AppShellProps) {
             </Tooltip>
 
             <Dropdown menu={{ items: settingsMenuItems }} placement="bottomRight">
-              <Button type="text" icon={<SettingOutlined />} style={{ color: themeMode === 'dark' ? '#A1A1AA' : '#5F6B73', fontSize: 13 }}>
+              <Button
+                type="text"
+                icon={<SettingOutlined />}
+                aria-label="Settings & Tools"
+                title="Settings & Tools"
+                style={{ color: themeMode === 'dark' ? '#A1A1AA' : '#5F6B73', fontSize: 13 }}
+              >
                 {!isMobile && 'Settings & Tools'}
               </Button>
             </Dropdown>

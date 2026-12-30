@@ -9,19 +9,63 @@ describe('P103 — Accessibility (OBS-P101-A11Y-01) & Responsive /billing/proces
   it('renders semantic level={1} page headings on all remediated primary & secondary views', () => {
     const pages = [
       'app/(app)/dashboard/page.tsx',
+      'app/(app)/enquiries/page.tsx',
       'app/(app)/enquiries/new/page.tsx',
       'app/(app)/enquiries/[id]/edit/page.tsx',
-      'app/(app)/settings/master/page.tsx',
+      'app/(app)/operations/pending/page.tsx',
+      'app/(app)/operations/completed/page.tsx',
+      'app/(app)/operations/movement/page.tsx',
+      'app/(app)/billing/pending/page.tsx',
+      'app/(app)/billing/create/page.tsx',
+      'app/(app)/billing/preview/page.tsx',
       'app/(app)/billing/ageing/page.tsx',
       'app/(app)/billing/payments/page.tsx',
       'app/(app)/billing/processed/page.tsx',
       'app/(app)/expenses/general/page.tsx',
+      'app/(app)/expenses/loading/page.tsx',
+      'app/(app)/vendors/page.tsx',
+      'app/(app)/vendors/payments/page.tsx',
+      'app/(app)/reports/billing/page.tsx',
+      'app/(app)/reports/daily/page.tsx',
+      'app/(app)/reports/company/page.tsx',
+      'app/(app)/reports/vendor/page.tsx',
+      'app/(app)/settings/master/page.tsx',
+      'app/(app)/settings/profile/page.tsx',
+      'app/(app)/settings/audit/page.tsx',
       'app/(app)/trashbin/page.tsx',
+      'app/(app)/exports/excel/page.tsx',
+      'app/(app)/exports/pdf/page.tsx',
     ];
     for (const rel of pages) {
       const src = readPage(rel);
       expect(src, `${rel} must contain <Title level={1}`).toContain('<Title level={1}');
     }
+    expect(readPage('app/(app)/vendors/report/page.tsx')).toContain("from '../../reports/vendor/page'");
+  });
+
+  it('adds descriptive aria-labels to icon-only action buttons across all 7 secondary table views', () => {
+    expect(readPage('app/(app)/operations/pending/page.tsx')).toContain('aria-label={`View job ${rec.enquiryNumber || rec.id}`}');
+    const opsComp = readPage('app/(app)/operations/completed/page.tsx');
+    expect(opsComp).toContain('aria-label={`View enquiry ${rec.enquiryNumber || rec.id}`}');
+    expect(opsComp).toContain('aria-label={`Create bill for job ${rec.enquiryNumber || rec.id}`}');
+    const opsMov = readPage('app/(app)/operations/movement/page.tsx');
+    expect(opsMov).toContain('aria-label={`Edit vehicle ${record.vehicleNumber || record.id}`}');
+    expect(opsMov).toContain('aria-label={`Delete vehicle ${record.vehicleNumber || record.id}`}');
+    const lexp = readPage('app/(app)/expenses/loading/page.tsx');
+    expect(lexp).toContain('aria-label={`Edit loading expense ${record.id}`}');
+    expect(lexp).toContain('aria-label={`Delete loading expense ${record.id}`}');
+    const repBill = readPage('app/(app)/reports/billing/page.tsx');
+    expect(repBill).toContain('aria-label={`Edit invoice ${record.billNumber || record.id}`}');
+    expect(repBill).toContain('aria-label={`Delete payment ${record.id}`}');
+    const repVnd = readPage('app/(app)/reports/vendor/page.tsx');
+    expect(repVnd).toContain('aria-label={`Record payment for ${record.vendorName || record.vendorId}`}');
+    expect(repVnd).toContain('aria-label={`Delete vendor payment ${record.id}`}');
+    const vndPay = readPage('app/(app)/vendors/payments/page.tsx');
+    expect(vndPay).toContain('aria-label={`Edit vendor payment ${record.id}`}');
+    expect(vndPay).toContain('aria-label={`Delete vendor payment ${record.id}`}');
+    const repDaily = readPage('app/(app)/reports/daily/page.tsx');
+    expect(repDaily).toContain('aria-label={`View consignment ${record.bookingNumber || record.id}`}');
+    expect(repDaily).toContain('aria-label={`Edit consignment ${record.bookingNumber || record.id}`}');
   });
 
   it('adds descriptive aria-labels to icon-only action buttons and key filter inputs', () => {

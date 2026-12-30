@@ -1594,6 +1594,25 @@ body:not([data-theme='dark']) .ant-modal-confirm-paragraph {
   color: #FFFFFF !important;
 }
 
+/* Keyboard Focus Visibility (WCAG 2.4.7) — visible only on keyboard focus */
+.spt-sidebar a:focus-visible,
+.spt-sidebar button:focus-visible {
+  outline: 2px solid #F59E0B !important;
+  outline-offset: -2px !important;
+  border-radius: 4px;
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--spt-navy);
+  outline-offset: 2px;
+}
+
+[data-theme='dark'] a:focus-visible,
+[data-theme='dark'] button:focus-visible {
+  outline-color: #60A5FA;
+}
+
 
 
 

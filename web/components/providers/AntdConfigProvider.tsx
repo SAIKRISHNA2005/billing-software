@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { ConfigProvider, App, theme } from 'antd';
+import { EllipsisOutlined } from '@ant-design/icons';
 import { ThemeProvider, useTheme } from './ThemeContext';
 
 function InnerAntdConfigProvider({ children }: { children: React.ReactNode }) {
@@ -10,6 +11,11 @@ function InnerAntdConfigProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ConfigProvider
+      tabs={{
+        more: {
+          icon: <EllipsisOutlined aria-label="More tabs" />,
+        },
+      }}
       theme={{
         algorithm: isDark ? [theme.darkAlgorithm] : [theme.defaultAlgorithm],
         token: isDark

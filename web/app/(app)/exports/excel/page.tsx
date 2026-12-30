@@ -58,7 +58,7 @@ export default function ExcelExportPage() {
 
   return (
     <div style={{ padding: 24, maxWidth: 1000, margin: '0 auto' }}>
-      <Title level={2} style={{ marginBottom: 24, color: '#1E2933' }}>
+      <Title level={1} style={{ marginBottom: 24, fontSize: 24, color: '#1E2933' }}>
         <FileExcelOutlined style={{ marginRight: 8, color: '#3F6F4A' }} />
         Live Spreadsheet Access &amp; Excel Exports
       </Title>

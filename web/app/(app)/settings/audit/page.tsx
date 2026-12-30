@@ -244,7 +244,7 @@ export default function AuditLogPage() {
     <div style={{ padding: 24, maxWidth: 1400, margin: '0 auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#F1F5F9' : '#1E2933' }}>
             <AuditOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             System Audit &amp; Security Logs
           </Title>

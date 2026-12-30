@@ -111,7 +111,7 @@ export default function CompanyReportPage() {
     <div style={{ padding: 24 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: '#17324D', letterSpacing: '-0.01em' }}>
             <BankOutlined style={{ marginRight: 8, color: '#17324D' }} />
             Company-wise Performance Report
           </Title>

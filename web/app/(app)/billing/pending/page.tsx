@@ -587,7 +587,7 @@ export default function PendingBillsPage() {
     <div style={{ padding: '4px 0 24px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
+          <Title level={1} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <FileAddOutlined style={{ marginRight: 8, color: '#C58A2A' }} />
             Pending Bills
           </Title>

@@ -11,7 +11,7 @@ export default function VendorListPage() {
   return (
     <div style={{ padding: '4px' }}>
       <div style={{ marginBottom: 20 }}>
-        <Title level={3} style={{ marginBottom: 4 }}>
+        <Title level={1} style={{ marginBottom: 4, fontSize: 24 }}>
           Vendor Directory
         </Title>
         <Paragraph type="secondary" style={{ marginBottom: 0 }}>

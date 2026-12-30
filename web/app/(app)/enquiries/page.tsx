@@ -638,7 +638,7 @@ export default function EnquiriesListPage() {
         }}
       >
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#FFFFFF' : '#1E2933' }}>
             <FileTextOutlined style={{ marginRight: 10, color: isDark ? '#60A5FA' : '#17324D' }} />
             Transport Enquiries
           </Title>

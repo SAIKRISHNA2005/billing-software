@@ -419,6 +419,7 @@ export default function VendorPaymentsPage() {
               type="text"
               size="small"
               icon={<EditOutlined style={{ color: '#17324D' }} />}
+              aria-label={`Edit vendor payment ${record.id}`}
               onClick={() => openEditDrawer(record)}
             />
           </Tooltip>
@@ -431,7 +432,7 @@ export default function VendorPaymentsPage() {
             okButtonProps={{ danger: true }}
           >
             <Tooltip title="Delete Payment">
-              <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+              <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`Delete vendor payment ${record.id}`} />
             </Tooltip>
           </Popconfirm>
         </Space>
@@ -444,7 +445,7 @@ export default function VendorPaymentsPage() {
       {/* Header */}
       <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
         <Col>
-          <Title level={3} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
             <WalletOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Vendor Payments
           </Title>

@@ -422,7 +422,7 @@ export default function PendingJobsPage() {
 
           <RecordDetailPopover record={rec} title={`Job #${rec.enquiryNumber || rec.id}`}>
             <Tooltip title="View Job Popover">
-              <Button size="small" icon={<EyeOutlined style={{ color: '#365A73' }} />} />
+              <Button size="small" icon={<EyeOutlined style={{ color: '#365A73' }} />} aria-label={`View job ${rec.enquiryNumber || rec.id}`} />
             </Tooltip>
           </RecordDetailPopover>
         </Space>
@@ -454,7 +454,7 @@ export default function PendingJobsPage() {
         }}
       >
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#1E2933' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#FFFFFF' : '#1E2933' }}>
             <FieldTimeOutlined style={{ marginRight: 10, color: isDark ? '#60A5FA' : '#17324D' }} />
             Pending Transport Jobs
           </Title>

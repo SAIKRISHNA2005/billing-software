@@ -552,7 +552,7 @@ export default function ConsolidatedVendorReportPage() {
         <Space size="small">
           <Tooltip title="View Trips & Ledger">
             <Link href={`/vendors/${record.vendorId}`}>
-              <Button type="text" size="small" icon={<EyeOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />} />
+              <Button type="text" size="small" icon={<EyeOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />} aria-label={`View trips and ledger for ${record.vendorName || record.vendorId}`} />
             </Link>
           </Tooltip>
           <Tooltip title="Record Payment">
@@ -560,6 +560,7 @@ export default function ConsolidatedVendorReportPage() {
               type="text"
               size="small"
               icon={<DollarOutlined style={{ color: isDark ? '#4ADE80' : '#166534' }} />}
+              aria-label={`Record payment for ${record.vendorName || record.vendorId}`}
               onClick={() => {
                 openAddPaymentDrawer();
                 paymentForm.setFieldsValue({ vendorId: record.vendorId });
@@ -568,7 +569,7 @@ export default function ConsolidatedVendorReportPage() {
           </Tooltip>
           <Tooltip title="View / Edit Vendor">
             <Link href={`/vendors/${record.vendorId}`}>
-              <Button type="text" size="small" icon={<EditOutlined style={{ color: isDark ? '#94A3B8' : '#17324D' }} />} />
+              <Button type="text" size="small" icon={<EditOutlined style={{ color: isDark ? '#94A3B8' : '#17324D' }} />} aria-label={`Edit vendor ${record.vendorName || record.vendorId}`} />
             </Link>
           </Tooltip>
         </Space>
@@ -674,6 +675,7 @@ export default function ConsolidatedVendorReportPage() {
               type="text"
               size="small"
               icon={<EditOutlined />}
+              aria-label={`Edit vendor payment ${record.id}`}
               onClick={() => openEditPaymentDrawer(record)}
             />
           </Tooltip>
@@ -686,7 +688,7 @@ export default function ConsolidatedVendorReportPage() {
             okButtonProps={{ danger: true }}
           >
             <Tooltip title="Delete Payment">
-              <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+              <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`Delete vendor payment ${record.id}`} />
             </Tooltip>
           </Popconfirm>
         </Space>
@@ -699,7 +701,7 @@ export default function ConsolidatedVendorReportPage() {
       {/* Top Header */}
       <Row justify="space-between" align="middle" style={{ marginBottom: 24, gap: 12 }}>
         <Col>
-          <Title level={2} style={{ margin: 0, color: '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: '#17324D', letterSpacing: '-0.01em' }}>
             <TeamOutlined style={{ marginRight: 8, color: '#17324D' }} />
             Vendor Financial &amp; Operations Report
           </Title>

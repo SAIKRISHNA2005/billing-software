@@ -657,6 +657,7 @@ export default function DailyReportPage() {
                 type="text"
                 size="small"
                 icon={<EyeOutlined style={{ color: '#365A73' }} />}
+                aria-label={`View consignment ${record.bookingNumber || record.id}`}
               />
             </Tooltip>
           </RecordDetailPopover>
@@ -665,6 +666,7 @@ export default function DailyReportPage() {
                 type="text"
                 size="small"
                 icon={<EditOutlined style={{ color: '#17324D' }} />}
+                aria-label={`Edit consignment ${record.bookingNumber || record.id}`}
                 onClick={() => {
                 setSelectedRow(record);
                 setIsEditMode(true);
@@ -916,7 +918,7 @@ export default function DailyReportPage() {
       {/* Top Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#F1F5F9' : '#17324D', letterSpacing: '-0.01em' }}>
             <CalendarOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Daily Operational &amp; Financial Summary
           </Title>

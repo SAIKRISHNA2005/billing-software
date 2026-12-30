@@ -499,7 +499,7 @@ export default function ConsolidatedBillingReportPage() {
         <Space size="small">
           <Tooltip title="View Invoice">
             <Link href={`/billing/processed/${record.id}`}>
-              <Button type="text" size="small" icon={<EyeOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />} />
+              <Button type="text" size="small" icon={<EyeOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />} aria-label={`View invoice ${record.billNumber || record.id}`} />
             </Link>
           </Tooltip>
           <Tooltip title="Edit Invoice Details">
@@ -507,6 +507,7 @@ export default function ConsolidatedBillingReportPage() {
               type="text"
               size="small"
               icon={<EditOutlined style={{ color: isDark ? '#F59E0B' : '#D97706' }} />}
+              aria-label={`Edit invoice ${record.billNumber || record.id}`}
               onClick={() => handleOpenEditInvoice(record)}
             />
           </Tooltip>
@@ -524,6 +525,7 @@ export default function ConsolidatedBillingReportPage() {
                 size="small"
                 danger
                 icon={<DeleteOutlined style={{ color: isDark ? '#F87171' : '#DC2626', fontSize: 14 }} />}
+                aria-label={`Delete invoice ${record.billNumber || record.id}`}
               />
             </Tooltip>
           </Popconfirm>
@@ -619,6 +621,7 @@ export default function ConsolidatedBillingReportPage() {
               type="text"
               size="small"
               icon={<EditOutlined style={{ color: isDark ? '#60A5FA' : '#1D4ED8' }} />}
+              aria-label={`Edit payment ${record.id}`}
               onClick={() => handleOpenEditPayment(record)}
             />
           </Tooltip>
@@ -636,6 +639,7 @@ export default function ConsolidatedBillingReportPage() {
                 size="small"
                 danger
                 icon={<DeleteOutlined style={{ color: isDark ? '#F87171' : '#DC2626', fontSize: 14 }} />}
+                aria-label={`Delete payment ${record.id}`}
               />
             </Tooltip>
           </Popconfirm>
@@ -708,7 +712,7 @@ export default function ConsolidatedBillingReportPage() {
       {/* Top Header */}
       <Row justify="space-between" align="middle" style={{ marginBottom: 24, gap: 12 }}>
         <Col>
-          <Title level={2} style={{ margin: 0, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
+          <Title level={1} style={{ margin: 0, fontSize: 24, color: isDark ? '#FFFFFF' : '#17324D', letterSpacing: '-0.01em' }}>
             <BarChartOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
             Billing Revenue &amp; Accounts Receivable Report
           </Title>
