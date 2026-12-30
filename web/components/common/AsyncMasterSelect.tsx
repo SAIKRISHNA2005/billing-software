@@ -11,8 +11,19 @@ export interface LookupItem {
   [key: string]: unknown;
 }
 
+export type MasterSelectEntity = 'companies' | 'clients' | 'vendors' | 'vehicles' | 'drivers' | 'containers';
+
+export const ENTITY_SINGULAR_LABELS: Record<MasterSelectEntity, string> = {
+  companies: 'Company',
+  clients: 'Client',
+  vendors: 'Vendor',
+  vehicles: 'Vehicle',
+  drivers: 'Driver',
+  containers: 'Container',
+};
+
 interface AsyncMasterSelectProps {
-  entity: 'companies' | 'clients' | 'vendors' | 'vehicles' | 'drivers' | 'containers';
+  entity: MasterSelectEntity;
   entityLabel?: string;
   value?: string;
   onChange?: (value: string, item?: LookupItem) => void;
@@ -43,7 +54,7 @@ export const AsyncMasterSelect: React.FC<AsyncMasterSelectProps> = ({
   const [isCreating, setIsCreating] = useState(false);
   const [form] = Form.useForm();
 
-  const label = entityLabel || entity.slice(0, -1);
+  const label = entityLabel || ENTITY_SINGULAR_LABELS[entity];
 
   const fetchOptions = useCallback(
     async (searchTerm: string = '') => {
