@@ -147,7 +147,7 @@ export default function AgeingAnalysisPage() {
       {summary.bucket_90_plus > 0 && (
         <Alert
           message={<span style={{ fontWeight: 600, color: '#87362D' }}>Critical Overdue Warning</span>}
-          description={`₹${summary.bucket_90_plus.toLocaleString()} in client receivables has exceeded 90 days. Immediate operational follow-up is recommended.`}
+          description={`${formatCurrencyINR(summary.bucket_90_plus)} in client receivables has exceeded 90 days. Immediate operational follow-up is recommended.`}
           type="error"
           showIcon
           icon={<ExclamationCircleOutlined style={{ color: '#A8473C' }} />}

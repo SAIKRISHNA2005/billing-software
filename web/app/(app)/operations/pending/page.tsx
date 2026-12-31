@@ -19,6 +19,7 @@ import {
   Col,
   Breadcrumb,
   Alert,
+  App,
 } from 'antd';
 import {
   SearchOutlined,
@@ -72,6 +73,7 @@ interface PendingRow {
 }
 
 export default function PendingJobsPage() {
+  const { modal } = App.useApp();
   const { isDark } = useTheme();
   const [data, setData] = useState<PendingRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -202,7 +204,7 @@ export default function PendingJobsPage() {
     // If portOutTime already recorded and stage is PORT_MOVEMENT, prompt confirmation directly
     const hasPortOut = Boolean(record.movement?.portOutTime);
     if (hasPortOut && record.stage === 'PORT_MOVEMENT') {
-      Modal.confirm({
+      modal.confirm({
         title: `Mark Job Completed: ${record.transactionNumber}?`,
         icon: <CheckCircleOutlined style={{ color: '#3F6F4A' }} />,
         content: `Port Gate-Out was recorded at ${record.movement?.portOutTime}. Completing this job will auto-sync diesel & halting expenses and make it ready for billing.`,

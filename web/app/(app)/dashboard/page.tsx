@@ -52,7 +52,7 @@ import {
   CartesianGrid,
   Legend,
 } from 'recharts';
-import { formatCurrencyINR } from '@/lib/utils/format';
+import { formatCurrencyINR, formatDate } from '@/lib/utils/format';
 import {
   validateDashboardSummaryPayload,
   sanitizeCompanyBillingChart,
@@ -466,7 +466,7 @@ export default function DashboardPage() {
       dataIndex: 'billingDate',
       key: 'billingDate',
       width: 110,
-      render: (d: string) => <span style={{ whiteSpace: 'nowrap' }}>{d ? dayjs(d).format('DD-MM-YYYY') : '-'}</span>,
+      render: (d: string) => <span style={{ whiteSpace: 'nowrap' }}>{formatDate(d)}</span>,
     },
     {
       title: <span style={{ whiteSpace: 'nowrap' }}>Amount (₹)</span>,
@@ -514,7 +514,7 @@ export default function DashboardPage() {
       dataIndex: 'date',
       key: 'date',
       width: 110,
-      render: (d: string) => <span style={{ whiteSpace: 'nowrap' }}>{d ? dayjs(d).format('DD-MM-YYYY') : '-'}</span>,
+      render: (d: string) => <span style={{ whiteSpace: 'nowrap' }}>{formatDate(d)}</span>,
     },
     {
       title: <span style={{ whiteSpace: 'nowrap' }}>Type</span>,

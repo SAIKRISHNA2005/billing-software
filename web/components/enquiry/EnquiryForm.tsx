@@ -24,6 +24,7 @@ import {
   Badge,
   Descriptions,
   Grid,
+  App,
 } from 'antd';
 import {
   SaveOutlined,
@@ -125,6 +126,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 }) => {
   const [form] = Form.useForm();
   const router = useRouter();
+  const { modal } = App.useApp();
   const screens = useBreakpoint();
   const isMobile = !screens.md;
 
@@ -856,7 +858,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Confirm Unlock for Billing/Processed stage
   const handleRequestUnlock = () => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Override Billing Lock?',
       icon: <WarningOutlined style={{ color: '#C58A2A' }} />,
       content: (
@@ -883,7 +885,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   const handleCancel = () => {
     if (isDirty) {
-      Modal.confirm({
+      modal.confirm({
         title: 'Discard Unsaved Changes?',
         content: 'You have modified fields in this enquiry. Navigating away will lose these changes.',
         okText: 'Yes, Discard',

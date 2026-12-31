@@ -111,4 +111,19 @@ describe('QA Evaluation Report 18-Defect Regression Suite', () => {
     expect(client).toContain("'generalexpense.delete'");
     expect(client).toContain("'trashbin.purge'");
   });
+
+  it('DEF-12 / DEF-17 / Modal.confirm: Dashboard formatDate, Ageing INR, and zero static Modal.confirm', () => {
+    const dash = fs.readFileSync(path.join(REPO_ROOT, 'web/app/(app)/dashboard/page.tsx'), 'utf8');
+    const ageing = fs.readFileSync(path.join(REPO_ROOT, 'web/app/(app)/billing/ageing/page.tsx'), 'utf8');
+    const pendingOps = fs.readFileSync(path.join(REPO_ROOT, 'web/app/(app)/operations/pending/page.tsx'), 'utf8');
+    const enqForm = fs.readFileSync(path.join(REPO_ROOT, 'web/components/enquiry/EnquiryForm.tsx'), 'utf8');
+    const stepper = fs.readFileSync(path.join(REPO_ROOT, 'web/components/enquiry/StageStepper.tsx'), 'utf8');
+    expect(dash).not.toContain("dayjs(d).format('DD-MM-YYYY')");
+    expect(dash).toContain('formatDate(d)');
+    expect(ageing).toContain('formatCurrencyINR(summary.bucket_90_plus)');
+    expect(ageing).not.toContain('summary.bucket_90_plus.toLocaleString()');
+    expect(pendingOps).not.toContain('Modal.confirm(');
+    expect(enqForm).not.toContain('Modal.confirm(');
+    expect(stepper).not.toContain('Modal.confirm(');
+  });
 });

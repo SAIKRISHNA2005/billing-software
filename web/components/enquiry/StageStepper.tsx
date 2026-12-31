@@ -12,6 +12,7 @@ import {
   message,
   Typography,
   Card,
+  App,
 } from 'antd';
 import {
   ArrowRightOutlined,
@@ -87,6 +88,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
   onStageChanged,
 }) => {
   const router = useRouter();
+  const { modal } = App.useApp();
   const [loading, setLoading] = useState(false);
   const [backModalOpen, setBackModalOpen] = useState(false);
   const [remarks, setRemarks] = useState('');
@@ -161,7 +163,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
     if (!nextStageConfig) return;
 
     if (nextStageConfig.key === 'BILLING' || nextStageConfig.key === 'PROCESSED') {
-      Modal.confirm({
+      modal.confirm({
         title: 'Ready for Billing!',
         icon: <CheckCircleOutlined style={{ color: '#3F6F4A' }} />,
         content: (
