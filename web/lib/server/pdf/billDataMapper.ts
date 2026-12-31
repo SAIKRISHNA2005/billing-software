@@ -471,7 +471,8 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     const itemDescHtml = buildPairsHtml(displayPairs);
     const itemPlainDesc = displayPairs.map((p) => `${p.truck}\t${p.container}`).join('\n');
 
-    rawItems.forEach((it) => {
+    let usedTruckTableHtml = false;
+    rawItems.forEach((it, itemIdx) => {
       const rawAmtPaise = toPaise(it.amount);
       const desc = String(it.description || 'Freight Charges').trim();
       const descLower = desc.toLowerCase();
@@ -480,6 +481,8 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
       const isAdv = descLower.includes('advance') || rawAmtPaise < 0;
       const isStandardOther = descLower.startsWith('other charges') || descLower.startsWith('other ');
       const isCustom = !isFreight && !isHalting && !isAdv && !isStandardOther;
+      const attachTruckTable = !usedTruckTableHtml && (isFreight || itemIdx === 0);
+      if (attachTruckTable) usedTruckTableHtml = true;
 
       if (isAdv) {
         const advAbsPaise = Math.abs(rawAmtPaise);
@@ -488,7 +491,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         charges.push({
           sNo: currentSNo++,
           description: desc || itemPlainDesc,
-          descriptionHtml: itemDescHtml,
+          descriptionHtml: attachTruckTable ? itemDescHtml : undefined,
           freightCharges: null,
           otherCharges: null,
           haltingCharges: null,
@@ -502,7 +505,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         charges.push({
           sNo: currentSNo++,
           description: desc || itemPlainDesc,
-          descriptionHtml: itemDescHtml,
+          descriptionHtml: attachTruckTable ? itemDescHtml : undefined,
           freightCharges: null,
           otherCharges: null,
           haltingCharges: fromPaise(rawAmtPaise),
@@ -517,7 +520,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         charges.push({
           sNo: currentSNo++,
           description: desc || itemPlainDesc,
-          descriptionHtml: itemDescHtml,
+          descriptionHtml: attachTruckTable ? itemDescHtml : undefined,
           freightCharges: null,
           otherCharges: null,
           haltingCharges: null,
@@ -532,7 +535,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         charges.push({
           sNo: currentSNo++,
           description: desc || itemPlainDesc,
-          descriptionHtml: itemDescHtml,
+          descriptionHtml: attachTruckTable ? itemDescHtml : undefined,
           freightCharges: null,
           otherCharges: fromPaise(rawAmtPaise),
           haltingCharges: null,
@@ -546,7 +549,7 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
         charges.push({
           sNo: currentSNo++,
           description: desc || itemPlainDesc,
-          descriptionHtml: itemDescHtml,
+          descriptionHtml: attachTruckTable ? itemDescHtml : undefined,
           freightCharges: fromPaise(rawAmtPaise),
           otherCharges: null,
           haltingCharges: null,

@@ -45,6 +45,19 @@ import { getCachedCompanies, getCachedClients, setCachedCompanies, setCachedClie
 
 const { Title, Text, Paragraph } = Typography;
 
+/** Format cargo weight strings so concatenated unit tokens like "18 MT22 MT" render as "18 MT, 22 MT". */
+function formatWeightDisplay(raw?: string | null): string {
+  if (raw === null || raw === undefined) return '-';
+  const s = String(raw).trim();
+  if (!s || s === '-') return '-';
+  return s
+    .replace(/(\b(?:MT|KGS|KG|TONS|TON|T)\b)(?=\s*[0-9])/gi, '$1, ')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/\s+,/g, ',')
+    .replace(/,\s*$/g, '')
+    .trim();
+}
+
 export interface PendingBillRow {
   enquiryId: string;
   transactionNo: string;
@@ -355,7 +368,7 @@ export default function PendingBillsPage() {
       `"${r.loadingType || 'Import'}"`,
       `"${r.vehicleNo || ''}"`,
       `"${r.containerNo || ''}"`,
-      `"${r.weight || '-'}"`,
+      `"${formatWeightDisplay(r.weight)}"`,
       r.haltingDays || 0,
       r.haltingAmount || 0,
       r.suggestedAmount || 0,
@@ -463,7 +476,7 @@ export default function PendingBillsPage() {
       key: 'weight',
       width: 90,
       align: 'center',
-      render: (w: string) => w || '-',
+      render: (w: string) => formatWeightDisplay(w),
     },
     {
       title: 'Halting Days',

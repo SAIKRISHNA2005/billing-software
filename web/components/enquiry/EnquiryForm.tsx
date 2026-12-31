@@ -483,6 +483,20 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       if (!formatted.movementStatus) formatted.movementStatus = mov.movementStatus || 'NOT_MOVED';
       if (!formatted.shippingStatus) formatted.shippingStatus = mov.shippingStatus || 'PENDING';
       if (!formatted.paidStatus) formatted.paidStatus = 'Unpaid';
+      // DEF-6: Hydrate Client Billing Rate from freightAmount when backend schema omits billAmount
+      if (
+        (formatted.billAmount === undefined || formatted.billAmount === null || formatted.billAmount === '') &&
+        formatted.freightAmount !== undefined &&
+        formatted.freightAmount !== null &&
+        formatted.freightAmount !== ''
+      ) {
+        formatted.billAmount = Number(formatted.freightAmount) || 0;
+      }
+      // DEF-6: Hydrate Payment Mode from alternate saved keys without clobbering explicit values
+      if (!formatted.paymentType) {
+        const savedMode = initialValues.paymentType || initialValues.paymentMode || initialValues.paidMode;
+        if (savedMode) formatted.paymentType = savedMode;
+      }
 
       // Clean comments for UI display
       if (formatted.comments) {
@@ -774,6 +788,12 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
       // Ensure numeric fields
       formatted.freightAmount = Number(values.freightAmount) || 0;
+      if (values.billAmount !== undefined && values.billAmount !== null && values.billAmount !== '') {
+        formatted.billAmount = Number(values.billAmount) || 0;
+      }
+      if (values.paymentType) {
+        formatted.paymentType = values.paymentType;
+      }
       formatted.dieselAmount = Number(values.dieselAmount) || 0;
       formatted.advanceAmount = Number(values.advanceAmount) || 0;
       formatted.extraAdvance = Number(values.extraAdvance) || 0;

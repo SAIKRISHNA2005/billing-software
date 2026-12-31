@@ -226,7 +226,7 @@ export function generateBillHtml(data: BillData): string {
       const tNums = data.truckNumbers || [];
       const cNums = data.containerNumbers || [];
       const maxLen = Math.max(tNums.length, cNums.length);
-      if (maxLen > 0) {
+      if (idx === 0 && maxLen > 0) {
         const pairs: { truck: string; container: string }[] = [];
         for (let i = 0; i < maxLen; i++) {
           pairs.push({
@@ -671,12 +671,18 @@ export function generateBillHtml(data: BillData): string {
           <div style="text-align: center; font-size: 11px; font-weight: bold; margin-bottom: 2px;">
             &#2933; Sri Vinayagar Thunai
           </div>
-          <div class="brand-title">${data.company?.name ? data.company.name.toUpperCase() : 'SRI PONNIAMMAN TRANS'}</div>
+          <div class="brand-title">${(data.company?.name || 'COMPANY NAME').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').toUpperCase()}</div>
           <div class="brand-subtitle">Fleet Owners & Transport Contractors</div>
           <div class="brand-address">
-            No. 12/1, Coral Merchant Street, Chennai - 600 001.<br>
-            Tel: 42061100, Cell : 99417 80675, 97890 00802, 99414 01225<br>
-            e-mail : dharmasriponniammantrans@gmail.com
+            ${[
+              data.company?.address,
+              data.company?.phone,
+              data.company?.email ? `e-mail : ${data.company.email}` : '',
+            ]
+              .map((line) => String(line || '').trim())
+              .filter(Boolean)
+              .map((line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+              .join('<br>')}
           </div>
 
           <!-- SVG Truck icon right -->

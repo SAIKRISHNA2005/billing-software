@@ -126,4 +126,53 @@ describe('QA Evaluation Report 18-Defect Regression Suite', () => {
     expect(enqForm).not.toContain('Modal.confirm(');
     expect(stepper).not.toContain('Modal.confirm(');
   });
+
+  it('DEF-6 / Weight Separator / PDF Fallback & Multi-row Labels', () => {
+    // DEF-6: EnquiryForm hydrates billAmount from freightAmount and paymentType from saved keys
+    const enqForm = fs.readFileSync(path.join(REPO_ROOT, 'web/components/enquiry/EnquiryForm.tsx'), 'utf8');
+    expect(enqForm).toContain('formatted.billAmount = Number(formatted.freightAmount) || 0');
+    expect(enqForm).toContain('initialValues.paymentType || initialValues.paymentMode || initialValues.paidMode');
+
+    // Pending Bills weight separator
+    const pending = fs.readFileSync(path.join(REPO_ROOT, 'web/app/(app)/billing/pending/page.tsx'), 'utf8');
+    expect(pending).toContain('function formatWeightDisplay');
+    expect(pending).toContain('formatWeightDisplay(w)');
+
+    // PDF fallback uses dynamic company profile (zero hardcoded email/street address)
+    const tmpl = fs.readFileSync(path.join(REPO_ROOT, 'web/lib/server/pdf/billTemplate.ts'), 'utf8');
+    expect(tmpl).not.toContain('Coral Merchant Street');
+    expect(tmpl).not.toContain('dharmasriponniammantrans');
+    const htmlBlankCompany = generateBillHtml({
+      id: 'BIL-FB',
+      billNumber: '2/2026-27',
+      billDate: '31-12-2026',
+      financialYear: '2026-27',
+      status: 'PROCESSED',
+      client: { name: 'ACME CLIENT', address: 'Chennai' },
+      company: { name: 'ALT LOGISTICS PVT LTD', address: '99 Test Road, Bengaluru', gstin: '29TEST', pan: 'ABCDE1234F', phone: '080-12345678', email: 'billing@alt-example.invalid' },
+      loadType: 'Import',
+      containerFrom: '',
+      containerTo: '',
+      routeText: '-',
+      truckCount20: 0,
+      truckCount40: 1,
+      truckNumbers: ['TN01XX1111', 'TN01YY2222'],
+      containerNumbers: ['MSCU1111111', 'MSCU2222222'],
+      charges: [
+        { sNo: 1, description: 'Freight Charges', freightCharges: 10000, amount: 10000 },
+        { sNo: 2, description: 'Halting Charges (1 Day)', haltingCharges: 1000, amount: 1000 },
+        { sNo: 3, description: 'Less: Advance Paid', advance: 2000, amount: -2000 },
+      ],
+      totals: { freightTotal: 10000, otherChargesTotal: 0, haltingTotal: 1000, advanceTotal: 2000, grandTotal: 9000 },
+      totalInWords: 'Rupees Nine Thousand Only',
+    });
+    expect(htmlBlankCompany).toContain('99 Test Road, Bengaluru');
+    expect(htmlBlankCompany).toContain('080-12345678');
+    expect(htmlBlankCompany).toContain('billing@alt-example.invalid');
+    expect(htmlBlankCompany).toContain('Halting Charges (1 Day)');
+    expect(htmlBlankCompany).toContain('Less: Advance Paid');
+    // Multi-row truck numbers appear ONLY on row 1, NOT repeated on rows 2-3
+    expect((htmlBlankCompany.match(/TN01XX1111/g) || []).length).toBe(1);
+    expect((htmlBlankCompany.match(/TN01YY2222/g) || []).length).toBe(1);
+  });
 });
