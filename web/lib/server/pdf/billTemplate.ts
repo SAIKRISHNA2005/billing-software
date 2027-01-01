@@ -316,9 +316,22 @@ export function generateBillHtml(data: BillData): string {
   const availableSpacer = 675 - headerHeight - extraAddrHeight - estimatedChargesHeight - headerWrapOffset;
   const spacerHeight = Math.max(0, Math.round(availableSpacer));
 
+  const isPonniammanCompany =
+    !data.company?.name || data.company.name.toUpperCase().includes('PONNIAMMAN');
+  const companyMonogram = (() => {
+    const words = String(data.company?.name || 'SPT').trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 2) return words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+    return String(data.company?.name || 'SPT').slice(0, 3).toUpperCase();
+  })();
+
   // Checkbox generation helper
   const renderCheckbox = (label: string, key: string) => {
-    const isChecked = Array.from(activeLoadTypesSet).some((t) => t === key || t.includes(key));
+    const isChecked = Array.from(activeLoadTypesSet).some(
+      (t) =>
+        t === key ||
+        t.includes(key) ||
+        (key === 'FLATRACK' && (t.includes('FLATTRACK') || t.includes('FLAT RACK')))
+    );
     return `
       <span style="margin-right: 12px; display: inline-flex; align-items: center; gap: 4px;">
         <span style="display: inline-block; width: 12px; height: 12px; border: 1.2px solid #000; text-align: center; line-height: 10px; font-size: 11px; font-weight: bold;">
@@ -668,9 +681,9 @@ export function generateBillHtml(data: BillData): string {
           </div>
 
           <!-- Center Typography -->
-          <div style="text-align: center; font-size: 11px; font-weight: bold; margin-bottom: 2px;">
+          ${isPonniammanCompany ? `<div style="text-align: center; font-size: 11px; font-weight: bold; margin-bottom: 2px;">
             &#2933; Sri Vinayagar Thunai
-          </div>
+          </div>` : ''}
           <div class="brand-title">${(data.company?.name || 'COMPANY NAME').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').toUpperCase()}</div>
           <div class="brand-subtitle">Fleet Owners & Transport Contractors</div>
           <div class="brand-address">
@@ -689,7 +702,7 @@ export function generateBillHtml(data: BillData): string {
           <div class="icon-truck">
             <svg viewBox="0 0 90 70" width="76" height="58" fill="#111">
               <rect x="5" y="15" width="50" height="35" rx="3" fill="#333"/>
-              <text x="30" y="38" fill="#fff" font-size="14" font-weight="bold" text-anchor="middle" font-family="Arial">SPT</text>
+              <text x="30" y="38" fill="#fff" font-size="14" font-weight="bold" text-anchor="middle" font-family="Arial">${companyMonogram.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</text>
               <path d="M55 25 L75 25 L82 40 L82 50 L55 50 Z" fill="#222"/>
               <circle cx="22" cy="52" r="8" fill="#000"/>
               <circle cx="22" cy="52" r="3" fill="#fff"/>

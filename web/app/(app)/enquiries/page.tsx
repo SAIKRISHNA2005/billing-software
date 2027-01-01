@@ -700,7 +700,7 @@ export default function EnquiriesListPage() {
                 { value: 'Export', label: 'Export' },
                 { value: 'Empty', label: 'Empty' },
                 { value: 'Offload', label: 'Offload' },
-                { value: 'Flattrack', label: 'Flattrack' },
+                { value: 'Flattrack', label: 'Flatrack' },
               ]}
             />
           </Col>

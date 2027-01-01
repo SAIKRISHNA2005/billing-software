@@ -40,6 +40,7 @@ import axios from 'axios';
 import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
+import { formatCurrencyINR } from '@/lib/utils/format';
 import { AsyncMasterSelect } from '@/components/common/AsyncMasterSelect';
 import { checkOverpayment } from '@/lib/utils/vendorHelper';
 import { useTheme } from '@/components/providers/ThemeContext';
@@ -471,9 +472,7 @@ export default function VendorPaymentsPage() {
           <Card className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Payments Recorded</span>}
-              value={summaryTotal}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(summaryTotal)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

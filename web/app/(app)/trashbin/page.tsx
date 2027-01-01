@@ -551,7 +551,7 @@ export default function TrashbinPage() {
               key: 'vehicle',
               label: (
                 <span>
-                  <CarOutlined /> Vehicles (<code>vehicle-trashbin</code>){' '}
+                  <CarOutlined /> Vehicles{' '}
                   <Badge count={counts.vehicle} style={{ backgroundColor: '#3B82F6', marginLeft: 4 }} />
                 </span>
               ),
@@ -560,7 +560,7 @@ export default function TrashbinPage() {
               key: 'general-expense',
               label: (
                 <span>
-                  <DollarOutlined /> General Expense (<code>general-expense-trashbin</code>){' '}
+                  <DollarOutlined /> General Expense{' '}
                   <Badge count={counts.generalExpense} style={{ backgroundColor: '#06B6D4', marginLeft: 4 }} />
                 </span>
               ),
@@ -569,7 +569,7 @@ export default function TrashbinPage() {
               key: 'loading-expense',
               label: (
                 <span>
-                  <DollarOutlined /> Loading Expense (<code>loading-expense-trashbin</code>){' '}
+                  <DollarOutlined /> Loading Expense{' '}
                   <Badge count={counts.loadingExpense} style={{ backgroundColor: '#F59E0B', marginLeft: 4 }} />
                 </span>
               ),
@@ -578,7 +578,7 @@ export default function TrashbinPage() {
               key: 'daily-report',
               label: (
                 <span>
-                  <FileTextOutlined /> Daily Report (<code>daily-report-trashbin</code>){' '}
+                  <FileTextOutlined /> Daily Report{' '}
                   <Badge count={counts.dailyReport} style={{ backgroundColor: '#A855F7', marginLeft: 4 }} />
                 </span>
               ),
@@ -587,7 +587,7 @@ export default function TrashbinPage() {
               key: 'billing',
               label: (
                 <span>
-                  <ContainerOutlined /> Billing (<code>billing-trashbin</code>){' '}
+                  <ContainerOutlined /> Billing{' '}
                   <Badge count={counts.billing} style={{ backgroundColor: '#10B981', marginLeft: 4 }} />
                 </span>
               ),
@@ -596,7 +596,7 @@ export default function TrashbinPage() {
               key: 'vendor',
               label: (
                 <span>
-                  <TeamOutlined /> Vendors (<code>vendor-trashbin</code>){' '}
+                  <TeamOutlined /> Vendors{' '}
                   <Badge count={counts.vendor} style={{ backgroundColor: '#6366F1', marginLeft: 4 }} />
                 </span>
               ),
@@ -605,7 +605,7 @@ export default function TrashbinPage() {
               key: 'driver',
               label: (
                 <span>
-                  <UserOutlined /> Drivers (<code>driver-trashbin</code>){' '}
+                  <UserOutlined /> Drivers{' '}
                   <Badge count={counts.driver} style={{ backgroundColor: '#EC4899', marginLeft: 4 }} />
                 </span>
               ),
@@ -614,7 +614,7 @@ export default function TrashbinPage() {
               key: 'container',
               label: (
                 <span>
-                  <ContainerOutlined /> Containers (<code>container-trashbin</code>){' '}
+                  <ContainerOutlined /> Containers{' '}
                   <Badge count={counts.container} style={{ backgroundColor: '#D97706', marginLeft: 4 }} />
                 </span>
               ),

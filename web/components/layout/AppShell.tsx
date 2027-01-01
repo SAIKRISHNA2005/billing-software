@@ -39,6 +39,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { apiClient } from '@/lib/api/client';
 import { useTheme } from '@/components/providers/ThemeContext';
 import ChangePasswordModal from '@/components/auth/ChangePasswordModal';
 
@@ -58,6 +59,34 @@ export default function AppShell({ children }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [brandCompanyName, setBrandCompanyName] = useState<string>('Sri Ponniamman Trans');
+
+  React.useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let active = true;
+    apiClient
+      .get<{ success: boolean; data?: { companyName?: string } }>('/settings')
+      .then((res) => {
+        const fetched = res.data?.success ? String(res.data.data?.companyName || '').trim() : '';
+        if (active && fetched) {
+          setBrandCompanyName(fetched);
+        }
+      })
+      .catch(() => {
+        // Retain default fallback branding when settings endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, user]);
+
+  const brandAcronym = React.useMemo(() => {
+    const words = brandCompanyName.trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      return words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+    }
+    return brandCompanyName.slice(0, 3).toUpperCase() || 'SPT';
+  }, [brandCompanyName]);
 
   // Responsive screen size listener
   React.useEffect(() => {
@@ -332,12 +361,12 @@ export default function AppShell({ children }: AppShellProps) {
                   letterSpacing: '0.5px',
                 }}
               >
-                SPT
+                {brandAcronym}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <div style={{ color: '#FFFFFF', fontWeight: 700, fontSize: 13.5, letterSpacing: '0.6px', lineHeight: 1.2 }}>
-                  SRI PONNIAMMAN TRANS
+                  {brandCompanyName.toUpperCase()}
                 </div>
                 <div style={{ color: themeMode === 'dark' ? '#A1A1AA' : '#89939A', fontSize: 10, fontWeight: 500, letterSpacing: '0.6px', textTransform: 'uppercase', marginTop: 3 }}>
                   Transport Operations
@@ -431,7 +460,7 @@ export default function AppShell({ children }: AppShellProps) {
               aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
             />
             <Text strong style={{ fontSize: isMobile ? 13.5 : 15, color: themeMode === 'dark' ? '#FFFFFF' : '#1E2933', letterSpacing: '0.2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
-              {isMobile ? 'Sri Ponniamman Trans' : 'Transport & Logistics Management System'}
+              {isMobile ? brandCompanyName : 'Transport & Logistics Management System'}
             </Text>
           </Space>
 

@@ -44,6 +44,7 @@ import axios from 'axios';
 import { useAutoSaveDraft } from '@/hooks/useAutoSaveDraft';
 import { DraftRecoveryBanner } from '@/components/common/DraftRecoveryBanner';
 import dayjs from 'dayjs';
+import { formatCurrencyINR } from '@/lib/utils/format';
 import { checkOverpayment } from '@/lib/utils/vendorHelper';
 import { useTheme } from '@/components/providers/ThemeContext';
 
@@ -566,9 +567,7 @@ export default function VendorDetailPage() {
           <Card className="spt-kpi-card spt-kpi-steel" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Payable</span>}
-              value={totals.totalPayable}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totals.totalPayable)}
               valueStyle={{ color: isDark ? '#FFFFFF' : '#17324D', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -577,9 +576,7 @@ export default function VendorDetailPage() {
           <Card className="spt-kpi-card spt-kpi-green" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Total Paid</span>}
-              value={totals.totalPaid}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totals.totalPaid)}
               valueStyle={{ color: isDark ? '#4ADE80' : '#3F6F4A', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -588,9 +585,7 @@ export default function VendorDetailPage() {
           <Card className={`spt-kpi-card ${totals.netPending > 0 ? 'spt-kpi-amber' : 'spt-kpi-green'}`} size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Pending Balance</span>}
-              value={totals.netPending}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totals.netPending)}
               valueStyle={{ color: totals.netPending > 0 ? (isDark ? '#FBBF24' : '#C58A2A') : (isDark ? '#4ADE80' : '#3F6F4A'), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>
@@ -599,9 +594,7 @@ export default function VendorDetailPage() {
           <Card className="spt-kpi-card spt-kpi-steel" size="small">
             <Statistic
               title={<span style={{ fontSize: 11, textTransform: 'uppercase', color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600 }}>Unallocated Payments</span>}
-              value={totals.unallocatedPaid}
-              precision={2}
-              prefix="₹"
+              value={formatCurrencyINR(totals.unallocatedPaid)}
               valueStyle={{ color: isDark ? '#A1A1AA' : '#5F6B73', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
             />
           </Card>

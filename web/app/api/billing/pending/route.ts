@@ -50,8 +50,14 @@ export async function GET(req: NextRequest) {
             item.dieselAmount = Number(e.dieselAmount) || 0;
             item.bonus = Number(e.bonus) || 0;
             if (e.customCharges) item.customCharges = e.customCharges;
-            if (!item.vehicleNo && (e.vehicleNumber || e.vehicleNo)) item.vehicleNo = e.vehicleNumber || e.vehicleNo;
-            if (!item.containerNo && (e.containerNumber || e.containerNo)) item.containerNo = e.containerNumber || e.containerNo;
+            const resolvedVehNo = e.vehicleNumber || e.vehicleNo;
+            if ((!item.vehicleNo || /^VEH-/i.test(String(item.vehicleNo))) && resolvedVehNo) {
+              item.vehicleNo = resolvedVehNo;
+            }
+            const resolvedConNo = e.containerNumber || e.containerNo;
+            if ((!item.containerNo || /^CON-/i.test(String(item.containerNo))) && resolvedConNo) {
+              item.containerNo = resolvedConNo;
+            }
 
             // Recalculate suggestedAmount to accurately deduct advance
             const freight = Number(item.freightAmount) || 0;
@@ -64,6 +70,39 @@ export async function GET(req: NextRequest) {
             const gross = freight + halting + other + customSum;
             item.suggestedAmount = Math.max(0, gross - item.totalAdvance);
           }
+        }
+
+        // Resolve any remaining raw VEH-* / CON-* IDs from master tables
+        const needsVehLookup = result.data.items.some((it: any) => !it.vehicleNo || /^VEH-/i.test(String(it.vehicleNo)));
+        const needsConLookup = result.data.items.some((it: any) => !it.containerNo || /^CON-/i.test(String(it.containerNo)));
+        if (needsVehLookup || needsConLookup) {
+          const [vehRes, conRes] = await Promise.all([
+            needsVehLookup ? callAppsScript<any>('vehicles.list', { limit: 500 }, sessionToken).catch(() => null) : Promise.resolve(null),
+            needsConLookup ? callAppsScript<any>('containers.list', { limit: 500 }, sessionToken).catch(() => null) : Promise.resolve(null),
+          ]);
+          const vehMap = new Map<string, string>();
+          if (vehRes?.success && Array.isArray(vehRes.data?.items)) {
+            vehRes.data.items.forEach((v: any) => {
+              if (v?.id && v?.vehicleNumber) vehMap.set(String(v.id), String(v.vehicleNumber));
+            });
+          }
+          const conMap = new Map<string, string>();
+          if (conRes?.success && Array.isArray(conRes.data?.items)) {
+            conRes.data.items.forEach((c: any) => {
+              if (c?.id && c?.containerNumber) conMap.set(String(c.id), String(c.containerNumber));
+            });
+          }
+          result.data.items.forEach((item: any) => {
+            const matchedEnq = enqMap.get(item.enquiryId) || enqMap.get(String(item.enquiryNumber));
+            if ((!item.vehicleNo || /^VEH-/i.test(String(item.vehicleNo)))) {
+              const vehKey = String(matchedEnq?.vehicleId || item.vehicleNo || '');
+              if (vehMap.has(vehKey)) item.vehicleNo = vehMap.get(vehKey);
+            }
+            if ((!item.containerNo || /^CON-/i.test(String(item.containerNo)))) {
+              const conKey = String(matchedEnq?.containerId || item.containerNo || '');
+              if (conMap.has(conKey)) item.containerNo = conMap.get(conKey);
+            }
+          });
         }
       } catch (enrichErr) {
         console.warn('[BillingPending] Error enriching pending items with enquiry details:', enrichErr);

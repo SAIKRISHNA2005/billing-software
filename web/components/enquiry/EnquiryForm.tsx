@@ -140,6 +140,16 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Unsaved changes tracking
   const [isDirty, setIsDirty] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [selectedLabels, setSelectedLabels] = useState<{
+    company?: string;
+    client?: string;
+    vendor?: string;
+  }>({
+    company: initialValues?.companyName,
+    client: initialValues?.clientName,
+    vendor: initialValues?.vendorName,
+  });
 
   // Expandable sections inside steps
   const [showExtraAddress, setShowExtraAddress] = useState(false);
@@ -397,11 +407,19 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
         if (cRes.data?.success && Array.isArray(cRes.data?.data)) {
           setContainerOptions(
-            cRes.data.data.map((item: any) => ({
-              value: item.containerNumber || item.label,
-              label: `${item.label || item.containerNumber}${item.containerType ? ` (${item.containerType})` : ''}`,
-              item,
-            }))
+            cRes.data.data.map((item: any) => {
+              const baseLabel = String(item.label || item.containerNumber || '').trim();
+              const typeText = item.containerType ? String(item.containerType).trim() : '';
+              const label =
+                typeText && !baseLabel.toUpperCase().includes(typeText.toUpperCase())
+                  ? `${baseLabel} (${typeText})`
+                  : baseLabel;
+              return {
+                value: item.containerNumber || item.label,
+                label,
+                item,
+              };
+            })
           );
         }
       } catch (err) {
@@ -649,6 +667,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Handle client selection and pre-fill address/GST if available
   const handleClientChange = (_clientId: string, item?: any) => {
+    setSelectedLabels((prev) => ({ ...prev, client: item?.label || undefined }));
     if (item) {
       if (item.address && !form.getFieldValue('clientAddress')) {
         form.setFieldsValue({ clientAddress: item.address });
@@ -725,6 +744,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
   // Form submission handler
   const handleFinish = async () => {
+    setSubmitError(null);
     try {
       const allFormValues = form.getFieldsValue(true);
       if (!allFormValues.companyId) {
@@ -786,11 +806,11 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         }
       });
 
-      // Ensure numeric fields
-      formatted.freightAmount = Number(values.freightAmount) || 0;
-      if (values.billAmount !== undefined && values.billAmount !== null && values.billAmount !== '') {
-        formatted.billAmount = Number(values.billAmount) || 0;
-      }
+      // Ensure numeric fields and promote billAmount -> freightAmount when freightAmount is unset/zero
+      const parsedFreight = Number(values.freightAmount) || 0;
+      const parsedBill = Number(values.billAmount) || 0;
+      formatted.freightAmount = parsedFreight > 0 ? parsedFreight : parsedBill;
+      delete formatted.billAmount;
       if (values.paymentType) {
         formatted.paymentType = values.paymentType;
       }
@@ -867,12 +887,16 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         await onSubmit(formatted, { idempotencyKey });
         await draft.markSubmissionSuccess();
         setIsDirty(false);
-      } catch (submitErr) {
+      } catch (submitErr: any) {
         await draft.markSubmissionFailure(submitErr);
+        const errMsg = submitErr?.response?.data?.message || submitErr?.message || 'Failed to save enquiry';
+        setSubmitError(errMsg);
         throw submitErr;
       }
     } catch (err: any) {
-      message.error(err?.message || 'Please check form fields for errors');
+      const errMsg = err?.response?.data?.message || err?.message || 'Please check form fields for errors';
+      setSubmitError(errMsg);
+      message.error(errMsg);
     }
   };
 
@@ -926,8 +950,13 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       layout="vertical"
       preserve={true}
       onFinish={handleFinish}
-      onValuesChange={() => {
+      onValuesChange={(changedValues) => {
         setIsDirty(true);
+        if (isUnlocked && Object.prototype.hasOwnProperty.call(changedValues, 'billAmount')) {
+          form.setFieldsValue({ freightAmount: changedValues.billAmount ?? 0 });
+        } else if (Object.prototype.hasOwnProperty.call(changedValues, 'freightAmount')) {
+          form.setFieldsValue({ billAmount: changedValues.freightAmount ?? 0 });
+        }
         draft.scheduleSave();
       }}
       requiredMark="optional"
@@ -1060,7 +1089,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                     { value: 'Export', label: 'Export' },
                     { value: 'Empty', label: 'Empty' },
                     { value: 'Offload', label: 'Offload' },
-                    { value: 'Flattrack', label: 'Flattrack' },
+                    { value: 'Flattrack', label: 'Flatrack' },
                   ]}
                 />
               </Form.Item>
@@ -1089,7 +1118,14 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                 rules={[{ required: true, message: 'Please select an operating company' }]}
                 extra="Select company entity raising or managing this transport trip."
               >
-                <AsyncMasterSelect entity="companies" placeholder="Search company..." disabled={!isUnlocked} />
+                <AsyncMasterSelect
+                  entity="companies"
+                  placeholder="Search company..."
+                  disabled={!isUnlocked}
+                  fallbackLabel={selectedLabels.company || initialValues?.companyName}
+                  onChange={(_val, item) => setSelectedLabels((prev) => ({ ...prev, company: item?.label }))}
+                  onLabelResolved={(lbl) => setSelectedLabels((prev) => ({ ...prev, company: lbl }))}
+                />
               </Form.Item>
             </Col>
 
@@ -1165,7 +1201,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   entity="clients"
                   placeholder="Search or add client..."
                   disabled={!isUnlocked}
+                  fallbackLabel={selectedLabels.client || initialValues?.clientName}
                   onChange={handleClientChange}
+                  onLabelResolved={(lbl) => setSelectedLabels((prev) => ({ ...prev, client: lbl }))}
                 />
               </Form.Item>
             </Col>
@@ -1190,7 +1228,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
             <Col xs={24} sm={12} md={8}>
               <Form.Item name="billAmount" label="Client Billing Rate / Amount (INR)">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} prefix="₹" placeholder="Rate / Bill" />
+                <InputNumber style={{ width: '100%' }} min={0} precision={2} prefix="₹" placeholder="Rate / Bill" disabled={!isUnlocked} />
               </Form.Item>
             </Col>
 
@@ -2008,7 +2046,14 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                 label="Associated Vendor (Optional)"
                 extra="Select if trip is outsourced to a third-party transporter."
               >
-                <AsyncMasterSelect entity="vendors" placeholder="Search or add vendor..." allowClear />
+                <AsyncMasterSelect
+                  entity="vendors"
+                  placeholder="Search or add vendor..."
+                  allowClear
+                  fallbackLabel={selectedLabels.vendor || initialValues?.vendorName}
+                  onChange={(_val, item) => setSelectedLabels((prev) => ({ ...prev, vendor: item?.label }))}
+                  onLabelResolved={(lbl) => setSelectedLabels((prev) => ({ ...prev, vendor: lbl }))}
+                />
               </Form.Item>
             </Col>
 
@@ -2197,7 +2242,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   </Descriptions.Item>
                   <Descriptions.Item label="Size">{containerSize}</Descriptions.Item>
                   <Descriptions.Item label="Containers">{containersCount}</Descriptions.Item>
-                  <Descriptions.Item label="Company ID">{companyId || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="Company">
+                    {selectedLabels.company || initialValues?.companyName || companyId || '-'}
+                  </Descriptions.Item>
                 </Descriptions>
               </Card>
 
@@ -2213,7 +2260,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                 }
               >
                 <Descriptions column={{ xs: 1, sm: 2, md: 3 }} size="small">
-                  <Descriptions.Item label="Client ID">{clientId || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="Client">
+                    {selectedLabels.client || initialValues?.clientName || clientId || '-'}
+                  </Descriptions.Item>
                   <Descriptions.Item label="Booking No">{form.getFieldValue('bookingNumber') || '-'}</Descriptions.Item>
                   <Descriptions.Item label="Booking Date">{formatDate(form.getFieldValue('bookingDate'))}</Descriptions.Item>
                   <Descriptions.Item label="Weight">{form.getFieldValue('weight') || '-'}</Descriptions.Item>
@@ -2284,6 +2333,9 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                   <Descriptions.Item label="Port In">
                     {form.getFieldValue('portInTime') ? dayjs(form.getFieldValue('portInTime')).format('DD-MM-YYYY hh:mm A') : '-'}
                   </Descriptions.Item>
+                  <Descriptions.Item label="Port Out">
+                    {form.getFieldValue('portOutTime') ? dayjs(form.getFieldValue('portOutTime')).format('DD-MM-YYYY hh:mm A') : '-'}
+                  </Descriptions.Item>
                   <Descriptions.Item label="Shipping Status">
                     <Tag style={{ background: '#EEF3F6', color: '#365A73', border: '1px solid #D4DAD9' }}>{form.getFieldValue('shippingStatus') || 'PENDING'}</Tag>
                   </Descriptions.Item>
@@ -2347,8 +2399,12 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
                 }
               >
                 <Descriptions column={{ xs: 1, sm: 2, md: 3 }} size="small">
-                  <Descriptions.Item label="Transporter">{vendorId ? `Vendor: ${vendorId}` : 'Internal Fleet'}</Descriptions.Item>
-                  <Descriptions.Item label="Paid Mode">{form.getFieldValue('paymentType') || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="Transporter">
+                    {vendorId ? (selectedLabels.vendor || initialValues?.vendorName || vendorId) : 'N/A (Internal Fleet)'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Paid Mode">
+                    {vendorId ? (form.getFieldValue('paymentType') || '-') : 'N/A'}
+                  </Descriptions.Item>
                   <Descriptions.Item label="Amount Disbursed">
                     {formatCurrencyINR(form.getFieldValue('amountPaid'))}
                   </Descriptions.Item>
@@ -2386,6 +2442,17 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
       {/* ========================================================================= */}
       {/* FORM ACTION FOOTER (STICKY) */}
       {/* ========================================================================= */}
+      {submitError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          onClose={() => setSubmitError(null)}
+          message="Failed to save enquiry"
+          description={submitError}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       <Card
         style={{
           position: 'sticky',

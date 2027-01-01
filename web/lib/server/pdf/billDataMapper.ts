@@ -889,6 +889,9 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
     branch: snapshot?.branch ?? liveSettings.branch ?? '',
   };
 
+  const normalizedCompanyName = String(resolvedCompany.name || '').trim().toUpperCase();
+  const isDefaultPonniammanBrand = !normalizedCompanyName || normalizedCompanyName.includes('PONNIAMMAN');
+
   return {
     id: bill.id,
     billNumber: bill.billNumber || bill.id,
@@ -943,11 +946,13 @@ export async function mapBillData(billIdentifier: string, sessionToken?: string 
 
     totalInWords,
 
-    assets: {
-      headerImage: getAssetDataUri('header.png'),
-      sealAndSignatureImage: getAssetDataUri('seal-and-signature.png'),
-      sealImage: getAssetDataUri('seal.png') || getAssetDataUri('seal-and-signature.png'),
-      signatureImage: getAssetDataUri('signature.png'),
-    },
+    assets: isDefaultPonniammanBrand
+      ? {
+          headerImage: getAssetDataUri('header.png'),
+          sealAndSignatureImage: getAssetDataUri('seal-and-signature.png'),
+          sealImage: getAssetDataUri('seal.png') || getAssetDataUri('seal-and-signature.png'),
+          signatureImage: getAssetDataUri('signature.png'),
+        }
+      : {},
   };
 }

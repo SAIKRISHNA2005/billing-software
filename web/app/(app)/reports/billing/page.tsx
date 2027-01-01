@@ -661,7 +661,7 @@ export default function ConsolidatedBillingReportPage() {
       dataIndex: 'billsCount',
       key: 'billsCount',
       align: 'center',
-      render: (cnt: number) => <Tag color="blue">{cnt} Bills</Tag>,
+      render: (cnt: number) => <Tag color="blue">{cnt} {cnt === 1 ? 'Bill' : 'Bills'}</Tag>,
     },
     {
       title: '0 - 30 Days (Current)',
@@ -1034,9 +1034,7 @@ export default function ConsolidatedBillingReportPage() {
                       <Card className="spt-kpi-card spt-kpi-green">
                         <Statistic
                           title="Current (0 - 30 Days)"
-                          value={ageingReport.summary.bucket_0_30 || 0}
-                          precision={2}
-                          prefix="₹"
+                          value={formatCurrencyINR(ageingReport.summary.bucket_0_30 || 0)}
                           valueStyle={{ color: '#3F6F4A', fontFamily: 'monospace', fontWeight: 600 }}
                         />
                       </Card>
@@ -1045,9 +1043,7 @@ export default function ConsolidatedBillingReportPage() {
                       <Card className="spt-kpi-card spt-kpi-amber">
                         <Statistic
                           title="Due (31 - 60 Days)"
-                          value={ageingReport.summary.bucket_31_60 || 0}
-                          precision={2}
-                          prefix="₹"
+                          value={formatCurrencyINR(ageingReport.summary.bucket_31_60 || 0)}
                           valueStyle={{ color: '#C58A2A', fontFamily: 'monospace', fontWeight: 600 }}
                         />
                       </Card>
@@ -1056,9 +1052,7 @@ export default function ConsolidatedBillingReportPage() {
                       <Card className="spt-kpi-card spt-kpi-steel">
                         <Statistic
                           title="Overdue (61 - 90 Days)"
-                          value={ageingReport.summary.bucket_61_90 || 0}
-                          precision={2}
-                          prefix="₹"
+                          value={formatCurrencyINR(ageingReport.summary.bucket_61_90 || 0)}
                           valueStyle={{ color: '#365A73', fontFamily: 'monospace', fontWeight: 600 }}
                         />
                       </Card>
@@ -1067,9 +1061,7 @@ export default function ConsolidatedBillingReportPage() {
                       <Card className="spt-kpi-card spt-kpi-red">
                         <Statistic
                           title="Critical (90+ Days)"
-                          value={ageingReport.summary.bucket_90_plus || 0}
-                          precision={2}
-                          prefix="₹"
+                          value={formatCurrencyINR(ageingReport.summary.bucket_90_plus || 0)}
                           valueStyle={{ color: '#A8473C', fontFamily: 'monospace', fontWeight: 700 }}
                         />
                       </Card>

@@ -569,8 +569,13 @@ export default function PendingBillsPage() {
             </Tooltip>
           </RecordDetailPopover>
           <Tooltip title="Edit Consignment">
-            <Link href={`/enquiries/${record.enquiryId}`}>
-              <Button type="text" size="small" icon={<EditOutlined style={{ color: isDark ? '#4ADE80' : '#3F6F4A' }} />} />
+            <Link href={`/enquiries/${record.enquiryId}/edit`}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={`Edit Consignment ${record.enquiryId}`}
+                icon={<EditOutlined style={{ color: isDark ? '#4ADE80' : '#3F6F4A' }} />}
+              />
             </Link>
           </Tooltip>
           <ActionConfirmPopover
@@ -872,7 +877,7 @@ export default function PendingBillsPage() {
 
                   <div>
                     <span style={{ color: '#64748B', display: 'block' }}>
-                      Halting {item.haltingDays > 0 ? `(${item.haltingDays} Day${item.haltingDays > 1 ? 's' : ''})` : ''}:
+                      {item.haltingDays > 0 ? `Halting (${item.haltingDays} Day${item.haltingDays > 1 ? 's' : ''}):` : 'Halting:'}
                     </span>
                     <span style={{ fontWeight: 600 }}>{formatCurrencyINR(item.halting)}</span>
                   </div>

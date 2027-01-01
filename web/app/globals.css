@@ -472,6 +472,11 @@ a {
   font-weight: 500 !important;
 }
 
+.ant-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* ==========================================================================
    Responsive Breakpoints & Layout Adaptations
    ========================================================================== */

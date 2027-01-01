@@ -99,21 +99,49 @@ export const StageStepper: React.FC<StageStepperProps> = ({
   const safeCurrentIndex = currentIndex >= 0 ? currentIndex : 4; // defaults to COMPLETED if not matched
 
   const handleDirectComplete = async () => {
+    const stagesToAdvance = ['VEHICLE_ASSIGNED', 'CONTAINER_MOVEMENT', 'PORT_MOVEMENT', 'COMPLETED'];
+    const targetStages = stagesToAdvance.filter((stageKey) => {
+      const idx = STAGES_CONFIG.findIndex((s) => s.key === stageKey);
+      return idx > safeCurrentIndex;
+    });
+
+    for (const stageKey of targetStages) {
+      const preCheckError = checkMissingPrerequisite(stageKey);
+      if (preCheckError) {
+        setMissingReqMessage(preCheckError);
+        setMissingReqModalOpen(true);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
-      const res = await apiClient.post<any>(`/enquiries/${enquiryId}/stage`, {
-        toStage: 'COMPLETED',
-        remarks: 'Fast-tracked to Completed for immediate billing',
-        ...(enquiry?.updatedAt ? { expectedUpdatedAt: enquiry.updatedAt } : {}),
-      });
-      if (res.data?.success) {
-        message.success('Enquiry marked as Completed (Port operations finished)! It is now available in Pending Bills.');
-        onStageChanged();
-      } else {
-        message.error(res.data?.message || 'Failed to complete enquiry');
+      let latestUpdatedAt = enquiry?.updatedAt;
+      for (const stageKey of targetStages) {
+        const res = await apiClient.post<any>(`/enquiries/${enquiryId}/stage`, {
+          toStage: stageKey,
+          remarks:
+            stageKey === 'COMPLETED'
+              ? 'Fast-tracked to Completed for immediate billing'
+              : `Advanced to ${stageKey} during completion fast-track`,
+          ...(latestUpdatedAt ? { expectedUpdatedAt: latestUpdatedAt } : {}),
+        });
+        if (!res.data?.success) {
+          const msg = res.data?.message || 'Stage transition rejected by server.';
+          setMissingReqMessage(msg);
+          setMissingReqModalOpen(true);
+          message.error(msg);
+          return;
+        }
+        latestUpdatedAt = res.data?.data?.enquiry?.updatedAt || latestUpdatedAt;
       }
+      message.success('Enquiry marked as Completed (Port operations finished)! It is now available in Pending Bills.');
+      onStageChanged();
     } catch (err: any) {
-      message.error(err.response?.data?.message || err.message || 'Failed to complete enquiry');
+      const msg = err.response?.data?.message || err.message || 'Failed to complete enquiry';
+      setMissingReqMessage(msg);
+      setMissingReqModalOpen(true);
+      message.error(msg);
     } finally {
       setLoading(false);
     }

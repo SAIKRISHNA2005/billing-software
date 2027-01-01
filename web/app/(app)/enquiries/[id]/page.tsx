@@ -380,9 +380,7 @@ export default function EnquiryDetailPage() {
               <Card size="small" className="spt-kpi-card spt-kpi-steel">
                 <Statistic
                   title="Freight Amount"
-                  value={enquiry.freightAmount || 0}
-                  precision={2}
-                  prefix="₹"
+                  value={formatCurrencyINR(enquiry.freightAmount || 0)}
                   valueStyle={{ color: '#365A73', fontFamily: 'monospace', fontWeight: 600 }}
                 />
               </Card>
@@ -391,9 +389,7 @@ export default function EnquiryDetailPage() {
               <Card size="small" className="spt-kpi-card spt-kpi-green">
                 <Statistic
                   title="Vendor Total Payable"
-                  value={vendorFinance?.totalPayable || 0}
-                  precision={2}
-                  prefix="₹"
+                  value={formatCurrencyINR(vendorFinance?.totalPayable || 0)}
                   valueStyle={{ color: '#3F6F4A', fontFamily: 'monospace', fontWeight: 600 }}
                 />
               </Card>
@@ -402,9 +398,7 @@ export default function EnquiryDetailPage() {
               <Card size="small" className="spt-kpi-card spt-kpi-teal">
                 <Statistic
                   title="Vendor Total Paid"
-                  value={vendorFinance?.totalPaid || 0}
-                  precision={2}
-                  prefix="₹"
+                  value={formatCurrencyINR(vendorFinance?.totalPaid || 0)}
                   valueStyle={{ color: '#2F6F73', fontFamily: 'monospace', fontWeight: 600 }}
                 />
               </Card>
@@ -413,9 +407,7 @@ export default function EnquiryDetailPage() {
               <Card size="small" className="spt-kpi-card spt-kpi-amber">
                 <Statistic
                   title="Vendor Balance Pending"
-                  value={vendorFinance?.balance || 0}
-                  precision={2}
-                  prefix="₹"
+                  value={formatCurrencyINR(vendorFinance?.balance || 0)}
                   valueStyle={{ color: '#C58A2A', fontFamily: 'monospace', fontWeight: 600 }}
                 />
               </Card>
@@ -530,9 +522,7 @@ export default function EnquiryDetailPage() {
                   <Card size="small" className="spt-kpi-card spt-kpi-green">
                     <Statistic
                       title="Vendor Total Payable"
-                      value={vendorFinance?.totalPayable || 0}
-                      precision={2}
-                      prefix="₹"
+                      value={formatCurrencyINR(vendorFinance?.totalPayable || 0)}
                       valueStyle={{ color: '#3F6F4A', fontFamily: 'monospace', fontWeight: 600 }}
                     />
                   </Card>
@@ -541,9 +531,7 @@ export default function EnquiryDetailPage() {
                   <Card size="small" className="spt-kpi-card spt-kpi-steel">
                     <Statistic
                       title="Vendor Total Paid"
-                      value={vendorFinance?.totalPaid || 0}
-                      precision={2}
-                      prefix="₹"
+                      value={formatCurrencyINR(vendorFinance?.totalPaid || 0)}
                       valueStyle={{ color: '#365A73', fontFamily: 'monospace', fontWeight: 600 }}
                     />
                   </Card>
@@ -555,9 +543,7 @@ export default function EnquiryDetailPage() {
                   >
                     <Statistic
                       title="Vendor Balance Pending"
-                      value={vendorFinance?.balance || 0}
-                      precision={2}
-                      prefix="₹"
+                      value={formatCurrencyINR(vendorFinance?.balance || 0)}
                       valueStyle={{ color: (vendorFinance?.balance || 0) > 0 ? (isDark ? '#FBBF24' : '#C58A2A') : (isDark ? '#4ADE80' : '#3F6F4A'), fontFamily: 'monospace', fontWeight: 600 }}
                     />
                   </Card>

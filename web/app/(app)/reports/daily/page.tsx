@@ -1096,7 +1096,7 @@ export default function DailyReportPage() {
                 <Select.Option value="EXPORT">Export</Select.Option>
                 <Select.Option value="EMPTY">Empty</Select.Option>
                 <Select.Option value="OFFLOAD">Offload</Select.Option>
-                <Select.Option value="FLATTRACK">Flattrack</Select.Option>
+                <Select.Option value="FLATTRACK">Flatrack</Select.Option>
               </Select>
               <Select
                 value={filterMovementStatus}

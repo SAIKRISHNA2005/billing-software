@@ -209,6 +209,18 @@ export default function DashboardPage() {
     }
   }, [isError, summary, queryError]);
 
+  // Compute vehicle age from registrationDate when vehicleAge string isn't saved
+  const computeVehicleAgeText = (regDate?: string, savedAge?: string): string => {
+    if (savedAge && String(savedAge).trim()) return String(savedAge).trim();
+    if (!regDate) return '-';
+    const parsed = dayjs(regDate);
+    if (!parsed.isValid()) return '-';
+    const totalMonths = Math.max(0, dayjs().diff(parsed, 'month'));
+    const years = Math.floor(totalMonths / 12);
+    const months = totalMonths % 12;
+    return `${years} Year${years === 1 ? '' : 's'} & ${months} month${months === 1 ? '' : 's'}`;
+  };
+
   // Handle open vehicle modal popup from alert banner
   const handleOpenVehicleModal = useCallback(async (alertItem: VehicleAlertItem | any) => {
     if (!alertItem) return;
@@ -218,35 +230,52 @@ export default function DashboardPage() {
       return;
     }
 
-    // Fallback: construct standard structure or fetch full record
-    const baseVehicle = {
+    // Seed from available alert fields without inventing synthetic validity dates
+    const seededVehicle: Record<string, any> = {
       id: alertItem.vehicleId || alertItem.id,
       vehicleNumber: alertItem.vehicleNumber,
-      ownerName: alertItem.ownerName || 'K DHARMARAJAN',
-      registeringAuthority: 'CHENNAI (EAST) RTO, Tamil Nadu',
-      vehicleClass: 'Articulated Vehicle(HGV)',
-      fuelType: 'DIESEL',
-      emissionNorm: 'BS-IV',
-      vehicleAge: '16 Years & 7 months',
-      hypothecated: 'No',
-      vehicleStatus: 'ACTIVE',
-      registrationDate: '2008-01-28',
-      [alertItem.documentKey]: alertItem.expiryDate,
-      fitnessValidUpTo: alertItem.documentKey === 'fitnessValidUpTo' ? alertItem.expiryDate : '2026-03-07',
-      taxValidUpTo: alertItem.documentKey === 'taxValidUpTo' ? alertItem.expiryDate : '2026-03-31',
-      insuranceValidUpTo: alertItem.documentKey === 'insuranceValidUpTo' ? alertItem.expiryDate : '2026-06-25',
-      puccValidUpTo: alertItem.documentKey === 'puccValidUpTo' ? alertItem.expiryDate : '2026-03-08',
-      permitValidUpTo: alertItem.documentKey === 'permitValidUpTo' ? alertItem.expiryDate : '2026-03-12',
-      nationalPermitValidUpTo: alertItem.documentKey === 'nationalPermitValidUpTo' ? alertItem.expiryDate : '2027-02-18',
+      ownerName: alertItem.ownerName || '',
+      registeringAuthority: alertItem.registeringAuthority || '',
+      vehicleClass: alertItem.vehicleClass || '',
+      fuelType: alertItem.fuelType || '',
+      emissionNorm: alertItem.emissionNorm || '',
+      vehicleAge: alertItem.vehicleAge || '',
+      hypothecated: alertItem.hypothecated || '',
+      vehicleStatus: alertItem.vehicleStatus || 'ACTIVE',
+      registrationDate: alertItem.registrationDate || '',
     };
 
-    setSelectedVehicleModal(baseVehicle);
+    if (alertItem.documentKey && alertItem.expiryDate) {
+      seededVehicle[alertItem.documentKey] = alertItem.expiryDate;
+    }
+    if (Array.isArray(alertItem.alerts)) {
+      alertItem.alerts.forEach((a: VehicleAlertItem) => {
+        if (a.documentKey && a.expiryDate) {
+          seededVehicle[a.documentKey] = a.expiryDate;
+        }
+      });
+    }
+
+    setSelectedVehicleModal(seededVehicle);
     setVehicleModalOpen(true);
 
     try {
       const res = await axios.get(`/api/vehicles?search=${encodeURIComponent(alertItem.vehicleNumber)}`);
-      if (res.data?.success && Array.isArray(res.data.data?.items) && res.data.data.items.length > 0) {
-        setSelectedVehicleModal(res.data.data.items[0]);
+      const items = res.data?.success
+        ? (Array.isArray(res.data.data?.items)
+            ? res.data.data.items
+            : Array.isArray(res.data.data)
+            ? res.data.data
+            : [])
+        : [];
+      if (items.length > 0) {
+        const exact =
+          items.find(
+            (v: any) =>
+              String(v.vehicleNumber || '').replace(/\s+/g, '').toUpperCase() ===
+              String(alertItem.vehicleNumber || '').replace(/\s+/g, '').toUpperCase()
+          ) || items[0];
+        setSelectedVehicleModal({ ...seededVehicle, ...exact });
       }
     } catch (vehErr) {
       console.warn('[Dashboard] Vehicle details lookup failed:', vehErr);
@@ -1359,7 +1388,7 @@ export default function DashboardPage() {
       {/* Row 3: Recently Created Enquiries & Recent Processed Invoices (Equal 50% Width & Spacing) */}
       <Row gutter={[16, 16]}>
         {/* Recently Created Enquiries */}
-        <Col xs={24} xl={12}>
+        <Col xs={24} xl={12} style={{ minWidth: 0 }}>
           <Card
             style={{ height: '100%' }}
             title={
@@ -1387,20 +1416,22 @@ export default function DashboardPage() {
               </div>
             }
           >
-            <Table
-              columns={recentEnquiriesColumns}
-              dataSource={displayedRecentEnquiries}
-              rowKey="id"
-              loading={loading}
-              pagination={false}
-              size="middle"
-              scroll={{ x: 935, y: 280 }}
-            />
+            <div style={{ width: '100%', overflowX: 'auto' }}>
+              <Table
+                columns={recentEnquiriesColumns}
+                dataSource={displayedRecentEnquiries}
+                rowKey="id"
+                loading={loading}
+                pagination={false}
+                size="middle"
+                scroll={{ x: 'max-content', y: 280 }}
+              />
+            </div>
           </Card>
         </Col>
 
         {/* Recent Processed Invoices Table */}
-        <Col xs={24} xl={12}>
+        <Col xs={24} xl={12} style={{ minWidth: 0 }}>
           <Card
             style={{ height: '100%' }}
             title={
@@ -1428,15 +1459,17 @@ export default function DashboardPage() {
               </div>
             }
           >
-            <Table
-              columns={recentBillsColumns}
-              dataSource={displayedRecentBills}
-              rowKey="id"
-              loading={loading}
-              pagination={false}
-              size="middle"
-              scroll={{ x: 745, y: 280 }}
-            />
+            <div style={{ width: '100%', overflowX: 'auto' }}>
+              <Table
+                columns={recentBillsColumns}
+                dataSource={displayedRecentBills}
+                rowKey="id"
+                loading={loading}
+                pagination={false}
+                size="middle"
+                scroll={{ x: 'max-content', y: 280 }}
+              />
+            </div>
           </Card>
         </Col>
       </Row>
@@ -1503,15 +1536,15 @@ export default function DashboardPage() {
                   {selectedVehicleModal.vehicleNumber}
                 </div>
                 <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2, color: '#E4E4E7' }}>
-                  {selectedVehicleModal.registeringAuthority || 'CHENNAI (EAST) RTO, Tamil Nadu'}
+                  {selectedVehicleModal.registeringAuthority || 'RTO Details Not Set'}
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <Tag color="#10B981" style={{ fontSize: 12, padding: '3px 10px', fontWeight: 600, border: 'none' }}>
-                  ACTIVE FLEET
+                  {selectedVehicleModal.vehicleStatus || 'ACTIVE'}
                 </Tag>
                 <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4, color: '#E4E4E7' }}>
-                  Reg: {selectedVehicleModal.registrationDate ? dayjs(selectedVehicleModal.registrationDate).format('DD-MMM-YYYY') : '28-Jan-2008'}
+                  Reg: {selectedVehicleModal.registrationDate ? dayjs(selectedVehicleModal.registrationDate).format('DD-MMM-YYYY') : 'Not Set'}
                 </div>
               </div>
             </div>
@@ -1530,37 +1563,37 @@ export default function DashboardPage() {
                 <Col span={12}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Owner Name</Text>
                   <div style={{ fontSize: 14, fontWeight: 600, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.ownerName || 'K DHARMARAJAN'}
+                    {selectedVehicleModal.ownerName || '-'}
                   </div>
                 </Col>
                 <Col span={12}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Vehicle Class</Text>
                   <div style={{ fontSize: 13, fontWeight: 500, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.vehicleClass || 'Articulated Vehicle(HGV)'}
+                    {selectedVehicleModal.vehicleClass || selectedVehicleModal.vehicleType || '-'}
                   </div>
                 </Col>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Fuel Type</Text>
                   <div style={{ fontSize: 13, fontWeight: 600, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.fuelType || 'DIESEL'}
+                    {selectedVehicleModal.fuelType || '-'}
                   </div>
                 </Col>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Emission Norm</Text>
                   <div style={{ fontSize: 13, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.emissionNorm || 'BS-IV'}
+                    {selectedVehicleModal.emissionNorm || '-'}
                   </div>
                 </Col>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Vehicle Age</Text>
                   <div style={{ fontSize: 13, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.vehicleAge || '16 Years & 7 months'}
+                    {computeVehicleAgeText(selectedVehicleModal.registrationDate, selectedVehicleModal.vehicleAge)}
                   </div>
                 </Col>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Hypothecated</Text>
                   <div style={{ fontSize: 13, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.hypothecated || 'No'}
+                    {selectedVehicleModal.hypothecated || '-'}
                   </div>
                 </Col>
                 <Col span={8}>
@@ -1572,7 +1605,7 @@ export default function DashboardPage() {
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12, color: isDark ? '#A1A1AA' : undefined }}>Registration Date</Text>
                   <div style={{ fontSize: 13, fontWeight: 600, color: isDark ? '#FFFFFF' : '#17324D' }}>
-                    {selectedVehicleModal.registrationDate ? dayjs(selectedVehicleModal.registrationDate).format('DD-MMM-YYYY') : '28-Jan-2008'}
+                    {selectedVehicleModal.registrationDate ? dayjs(selectedVehicleModal.registrationDate).format('DD-MMM-YYYY') : '-'}
                   </div>
                 </Col>
               </Row>

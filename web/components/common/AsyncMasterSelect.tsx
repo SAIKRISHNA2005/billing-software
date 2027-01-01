@@ -26,7 +26,9 @@ interface AsyncMasterSelectProps {
   entity: MasterSelectEntity;
   entityLabel?: string;
   value?: string;
+  fallbackLabel?: string;
   onChange?: (value: string, item?: LookupItem) => void;
+  onLabelResolved?: (label: string) => void;
   placeholder?: string;
   disabled?: boolean;
   allowClear?: boolean;
@@ -39,7 +41,9 @@ export const AsyncMasterSelect: React.FC<AsyncMasterSelectProps> = ({
   entity,
   entityLabel,
   value,
+  fallbackLabel,
   onChange,
+  onLabelResolved,
   placeholder,
   disabled = false,
   allowClear = true,
@@ -92,6 +96,17 @@ export const AsyncMasterSelect: React.FC<AsyncMasterSelectProps> = ({
     const t = setTimeout(() => { void fetchOptions(); }, 0);
     return () => clearTimeout(t);
   }, [fetchOptions]);
+
+  const onLabelResolvedRef = React.useRef(onLabelResolved);
+  onLabelResolvedRef.current = onLabelResolved;
+
+  useEffect(() => {
+    if (!value || options.length === 0) return;
+    const matched = options.find((item) => item.id === value);
+    if (matched?.label) {
+      onLabelResolvedRef.current?.(matched.label);
+    }
+  }, [value, options]);
 
   const handleSearch = (val: string) => {
     setSearch(val);
@@ -191,6 +206,11 @@ export const AsyncMasterSelect: React.FC<AsyncMasterSelectProps> = ({
           </>
         )}
       >
+        {value && fallbackLabel && !options.some((item) => item.id === value) && (
+          <Select.Option key={value} value={value}>
+            {fallbackLabel}
+          </Select.Option>
+        )}
         {options.map((item) => (
           <Select.Option key={item.id} value={item.id}>
             {item.label}

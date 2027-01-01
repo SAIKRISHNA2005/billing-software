@@ -1063,15 +1063,58 @@ const EnquiryModule = {
     const oldRecord = SheetRepo.getRowById('enquiries', id);
     if (!oldRecord) throw new Error('Enquiry not found with ID: "' + id + '"');
 
-    // Immutable fields
-    delete patch.id;
-    delete patch.enquiryNumber;
-    delete patch.transactionNumber;
-    delete patch.createdAt;
+    if (patch.billAmount !== undefined && patch.billAmount !== null && patch.billAmount !== '') {
+      const parsedBillAmt = parseFloat(patch.billAmount);
+      if ((!patch.freightAmount || parseFloat(patch.freightAmount) === 0) && !isNaN(parsedBillAmt) && parsedBillAmt > 0) {
+        patch.freightAmount = parsedBillAmt;
+      }
+    }
+
+    // Immutable & UI-only fields not present in SHEET_SCHEMAS.enquiries
+    const nonSchemaOrImmutable = [
+      'id',
+      'enquiryNumber',
+      'transactionNumber',
+      'createdAt',
+      'updatedAt',
+      'deletedAt',
+      '_rowNumber',
+      'billAmount',
+      'paymentType',
+      'paymentMode',
+      'paidMode',
+      'paymentDate',
+      'vendorDriverName',
+      'amountReceivedDate',
+      'clientAdd1',
+      'clientAdd2',
+      'clientAdd3',
+      'clientPan',
+      'clientGstin',
+      'movementUpdatedAt',
+      'companyName',
+      'clientName',
+      'vendorName',
+      'driverInfo',
+      'vendorFinance',
+      'stageHistory',
+      'company',
+      'client',
+      'vendor',
+      'vehicle',
+      'driver',
+      'container',
+      'idempotencyKey',
+      'oldCompanyName',
+    ];
+    for (let i = 0; i < nonSchemaOrImmutable.length; i++) {
+      delete patch[nonSchemaOrImmutable[i]];
+    }
 
     if (patch.customCharges !== undefined) {
-      patch.customCharges = Array.isArray(patch.customCharges) ? JSON.stringify(patch.customCharges) : (patch.customCharges || '');
-      patch.numCustomCharges = Array.isArray(patch.customCharges) ? patch.customCharges.length : (parseInt(patch.numCustomCharges, 10) || 0);
+      const origCustomCharges = patch.customCharges;
+      patch.customCharges = Array.isArray(origCustomCharges) ? JSON.stringify(origCustomCharges) : (origCustomCharges || '');
+      patch.numCustomCharges = Array.isArray(origCustomCharges) ? origCustomCharges.length : (parseInt(patch.numCustomCharges, 10) || 0);
     }
 
     if (patch.containers !== undefined) {

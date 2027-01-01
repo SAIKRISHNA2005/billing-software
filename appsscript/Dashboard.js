@@ -242,7 +242,7 @@ var DashboardModule = (function () {
 
     var enquiries = readSelectiveColumns(ENQUIRIES_SHEET, [
       'id', 'enquiryNumber', 'transactionNumber', 'transactionNo', 'companyId', 'clientId',
-      'vendorId', 'date', 'loadingType', 'vehicleNumber', 'vehicleNo', 'stage', 'billId',
+      'vendorId', 'vehicleId', 'date', 'loadingType', 'vehicleNumber', 'vehicleNo', 'stage', 'billId',
       'freightAmount', 'haltingAmount', 'advanceAmount', 'extraAdvance', 'dieselAmount',
       'bonus', 'createdAt', 'updatedAt'
     ], perf, false);
@@ -482,7 +482,20 @@ var DashboardModule = (function () {
     var sortedEnquiries = enquiries.slice().sort(function (a, b) {
       return (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '');
     });
-    var recentEnquiries = sortedEnquiries.slice(0, 20).map(function (e) {
+    var topRecentEnquiries = sortedEnquiries.slice(0, 20);
+    var vehicleMap = {};
+    var needsVehicleLookup = topRecentEnquiries.some(function (e) {
+      return !(e.vehicleNumber || e.vehicleNo) && Boolean(e.vehicleId);
+    });
+    if (needsVehicleLookup) {
+      var vehicleRows = readSelectiveColumns('vehicles', ['id', 'vehicleNumber'], perf, true);
+      for (var vi = 0; vi < vehicleRows.length; vi++) {
+        if (vehicleRows[vi].id && vehicleRows[vi].vehicleNumber) {
+          vehicleMap[vehicleRows[vi].id] = vehicleRows[vi].vehicleNumber;
+        }
+      }
+    }
+    var recentEnquiries = topRecentEnquiries.map(function (e) {
       return {
         id: e.id,
         enquiryNumber: e.enquiryNumber || e.id,
@@ -491,7 +504,7 @@ var DashboardModule = (function () {
         clientName: clientMap[e.clientId] || e.clientId,
         date: e.date || e.createdAt,
         loadingType: e.loadingType || 'Import',
-        vehicleNumber: e.vehicleNumber || e.vehicleNo || '',
+        vehicleNumber: e.vehicleNumber || e.vehicleNo || vehicleMap[e.vehicleId] || '',
         stage: e.stage || 'BOOKED',
         freightAmount: _toRupees(_toPaise(e.freightAmount))
       };

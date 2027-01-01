@@ -89,6 +89,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
     }
     const body = __val_body.data as any;
+    const { syncBillingRateToFreight } = await import('@/lib/utils/enquiryPatchSanitizer');
+    syncBillingRateToFreight(body);
     if (!body.stage) {
       const hasMovementTimes = Boolean(
         body.companyInTime ||
@@ -115,36 +117,18 @@ export async function POST(req: NextRequest) {
     if (result.success && result.data) {
       const enquiryData = result.data.enquiry || result.data;
       const enquiryId = enquiryData.id || result.data.id;
-
-      // Guarantee the enquiry row is strictly set to COMPLETED in the Google Sheet and response
-      if (enquiryId && enquiryData.stage !== 'COMPLETED') {
-        try {
-          await callAppsScript(
-            'enquiry.update',
-            {
-              id: enquiryId,
-              patch: {
-                stage: 'COMPLETED',
-                completedAt: new Date().toISOString(),
-                movementStatus: 'MOVED',
-                shippingStatus: 'COMPLETED',
-              },
-            },
-            sessionToken
-          );
-        } catch (err) {
-          console.error('[EnquiryCreate] Auto-update to COMPLETED failed:', err);
-        }
+      const resolvedStage = String(enquiryData.stage || body.stage || 'ENQUIRY_CREATED').toUpperCase();
+      enquiryData.stage = resolvedStage;
+      if (resolvedStage === 'COMPLETED' && !enquiryData.completedAt) {
+        enquiryData.completedAt = new Date().toISOString();
       }
-      enquiryData.stage = 'COMPLETED';
-      enquiryData.completedAt = enquiryData.completedAt || new Date().toISOString();
 
       const movementData = result.data.movement || {};
       const mergedEnquiry = {
         ...body,
         ...enquiryData,
         id: enquiryId,
-        stage: 'COMPLETED',
+        stage: resolvedStage,
         enquiryNumber: enquiryData.enquiryNumber || result.data.enquiryNumber,
         transactionNumber: enquiryData.transactionNumber || result.data.transactionNumber,
         movement: { ...(body.movement || {}), ...movementData },

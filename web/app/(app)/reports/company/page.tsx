@@ -153,7 +153,7 @@ export default function CompanyReportPage() {
             <Select.Option value="Export">Export</Select.Option>
             <Select.Option value="Empty">Empty</Select.Option>
             <Select.Option value="Offload">Offload</Select.Option>
-            <Select.Option value="Flattrack">Flattrack</Select.Option>
+            <Select.Option value="Flattrack">Flatrack</Select.Option>
           </Select>
           <Button type="primary" icon={<SearchOutlined />} onClick={fetchCompanyReport}>
             Apply Filters

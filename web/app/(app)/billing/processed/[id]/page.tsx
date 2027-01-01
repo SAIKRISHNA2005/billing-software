@@ -269,7 +269,7 @@ export default function ProcessedBillDetailPage() {
           </Button>
           <Title level={1} style={{ margin: 0, color: isDark ? '#F1F5F9' : '#1E2933', fontSize: 22, fontWeight: 600 }}>
             <FileTextOutlined style={{ marginRight: 8, color: isDark ? '#60A5FA' : '#17324D' }} />
-            Invoice ({bill.billNumber})
+            {bill.billNumber && bill.billNumber !== 'DRAFT' ? `Invoice (${bill.billNumber})` : 'Draft Invoice'}
           </Title>
         </Space>
         <Space wrap>
@@ -493,8 +493,8 @@ export default function ProcessedBillDetailPage() {
               style={{ width: '100%' }}
               min={1}
               max={bill.pendingAmount || bill.totalAmount}
-              formatter={(value) => `₹ ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-              parser={(value) => value?.replace(/₹\s?|(,*)/g, '') as unknown as number}
+              precision={2}
+              prefix="₹"
             />
           </Form.Item>
 

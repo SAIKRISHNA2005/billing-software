@@ -55,15 +55,36 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ success: false, data: null, message: __val_body.message, errors: __val_body.errors }, { status: 400 });
     }
     const body = __val_body.data as any;
-    const patch = body.patch || body;
+    const rawPatch = body.patch || body;
+    const { sanitizeEnquiryUpdatePatch } = await import('@/lib/utils/enquiryPatchSanitizer');
+    const { patch, movementPatch, movementUpdatedAt } = sanitizeEnquiryUpdatePatch(
+      rawPatch,
+      body.expectedUpdatedAt
+    );
 
     if (patch.containers && Array.isArray(patch.containers)) {
       const { embedContainersInComments } = await import('@/lib/utils/enquiryContainers');
-      patch.comments = embedContainersInComments(patch.comments, patch.containers);
+      patch.comments = embedContainersInComments(
+        typeof patch.comments === 'string' ? patch.comments : '',
+        patch.containers
+      );
     }
 
     const result = (await callAppsScript('enquiry.update', { id, patch }, sessionToken)) as any;
     if (result.success && result.data) {
+      // Keep companion MOV-* sheet row synchronized even if deployed Apps Script lags behind source
+      if (Object.keys(movementPatch).length > 0 && movementUpdatedAt) {
+        try {
+          await callAppsScript(
+            'enquiry.updateMovement',
+            { enquiryId: id, ...movementPatch, expectedUpdatedAt: movementUpdatedAt },
+            sessionToken
+          );
+        } catch (movSyncErr) {
+          console.warn('[EnquiryUpdate] Non-fatal movement sync warning:', movSyncErr);
+        }
+      }
+
       const { extractContainersFromEnquiry, cleanEnquiryComments } = await import('@/lib/utils/enquiryContainers');
       const enquiryData = result.data.enquiry || result.data;
       enquiryData.containers = extractContainersFromEnquiry(enquiryData);

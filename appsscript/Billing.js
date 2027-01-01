@@ -17,11 +17,17 @@ var BillingModule = (function () {
     var enquiries = SheetRepoModule.getAllRows(ENQUIRIES_SHEET);
     var companies = SheetRepoModule.getAllRows('companies');
     var clients = SheetRepoModule.getAllRows('clients');
+    var vehicles = SheetRepoModule.getAllRows('vehicles') || [];
+    var containers = SheetRepoModule.getAllRows('containers') || [];
 
     var companyMap = {};
     companies.forEach(function (c) { companyMap[c.id] = c.name; });
     var clientMap = {};
     clients.forEach(function (c) { clientMap[c.id] = c.name; });
+    var vehicleMap = {};
+    vehicles.forEach(function (v) { if (v.id && v.vehicleNumber) vehicleMap[v.id] = v.vehicleNumber; });
+    var containerMap = {};
+    containers.forEach(function (c) { if (c.id && c.containerNumber) containerMap[c.id] = c.containerNumber; });
 
     // Filter unbilled completed enquiries
     var pending = enquiries.filter(function (e) {
@@ -118,8 +124,8 @@ var BillingModule = (function () {
         companyName: companyMap[e.companyId] || e.companyId || '',
         clientId: e.clientId || '',
         clientName: clientMap[e.clientId] || e.clientId || '',
-        vehicleNo: e.vehicleNo || e.vehicleNumber || e.vehicleId || '',
-        containerNo: e.containerNo || e.containerNumber || e.containerId || '',
+        vehicleNo: e.vehicleNo || e.vehicleNumber || vehicleMap[e.vehicleId] || e.vehicleId || '',
+        containerNo: e.containerNo || e.containerNumber || containerMap[e.containerId] || e.containerId || '',
         loadingType: e.loadingType || 'Import',
         freightAmount: freight,
         haltingAmount: halting,

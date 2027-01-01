@@ -32,15 +32,19 @@ export default function EditEnquiryPage() {
           const drv = responseData.data.driver;
           const con = responseData.data.container;
 
-          // Merge fields for the form (preserve enquiry identity, creation time & updatedAt for OCC!)
+          // Merge fields for the form (preserve enquiry identity, display names & updatedAt for OCC!)
           const merged = {
             ...enq,
+            companyName: responseData.data.company?.name || enq.companyName,
+            clientName: responseData.data.client?.name || enq.clientName,
+            vendorName: responseData.data.vendor?.name || enq.vendorName,
             vehicleNumber: veh?.vehicleNumber || enq.vehicleNumber,
             driverName: drv?.name || enq.driverName,
             driverPhone: drv?.phone !== undefined && drv?.phone !== null ? String(drv.phone) : enq.driverPhone,
             containerNumber: con?.containerNumber || enq.containerNumber,
             containerType: con?.containerType,
             ...mov,
+            movementUpdatedAt: mov.updatedAt || undefined,
             id: enq.id,
             createdAt: enq.createdAt,
             updatedAt: enq.updatedAt,
@@ -73,6 +77,7 @@ export default function EditEnquiryPage() {
       const res = await apiClient.put<any>(`/enquiries/${id}`, {
         ...values,
         expectedUpdatedAt,
+        ...(initialData?.movementUpdatedAt ? { movementUpdatedAt: initialData.movementUpdatedAt } : {}),
       });
       if (res.data.success) {
         message.success('Enquiry updated successfully');
